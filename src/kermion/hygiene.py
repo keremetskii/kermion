@@ -16,6 +16,7 @@ from __future__ import annotations
 import ipaddress
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 from .models import EntityType, HygieneAction, PivotHygieneVerdict, normalize_entity_value
@@ -112,6 +113,18 @@ CDN_ASNS = {
 }
 
 SHARED_HOSTING_DOMAIN_THRESHOLD = 50
+
+# Auto-generated ISP / VPS reverse-DNS PTR hostnames (never actionable C2/phishing domains!)
+ISP_VPS_PTR_PATTERNS = (
+    re.compile(r"\.clients\.your-server\.de$", re.I),
+    re.compile(r"\.compute(?:-1)?\.amazonaws\.com$", re.I),
+    re.compile(r"\.bc\.googleusercontent\.com$", re.I),
+    re.compile(r"\.vultrusercontent\.com$", re.I),
+    re.compile(r"\.linodeusercontent\.com$", re.I),
+    re.compile(r"\.contaboserver\.net$", re.I),
+    re.compile(r"^(?:static|dyn|dynamic|host|ip|ec2|node)[.\-]\d+[.\-]\d+", re.I),
+    re.compile(r"\.static\.[a-z0-9\-]+\.[a-z]{2,}$", re.I),
+)
 
 
 class PivotHygieneEngine:
@@ -327,6 +340,20 @@ class PivotHygieneEngine:
                 category="sinkhole_domain",
                 reason=f"Domain '{domain}' matches known sinkhole pattern.",
                 matched_rule="sinkhole_domain_marker",
+            )
+
+        # Auto-generated ISP / VPS Reverse-DNS PTR hostname -> REROUTE (never a malicious C2/phishing domain!)
+        if any(pat.search(domain) for pat in ISP_VPS_PTR_PATTERNS):
+            return PivotHygieneVerdict(
+                action=HygieneAction.REROUTE,
+                pivot_quality_score=15,
+                category="isp_vps_reverse_ptr",
+                reason=(
+                    f"Hostname '{domain}' is an auto-generated ISP/VPS reverse-DNS PTR record. "
+                    "Keep as passive host context; do not pivot as a domain or add to DNS blocklists."
+                ),
+                reroute_suggestions=["pivot_on_host_ip_ports_and_certs"],
+                matched_rule="isp_vps_reverse_ptr_guard",
             )
 
         # Parking detection via NS or HTML snippet

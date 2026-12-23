@@ -205,7 +205,7 @@ def compile_factsheet_from_store(
             {
                 "priority": "Immediate (0-24h)",
                 "anchor": "DNS / Network Indicators",
-                "action": "Deploy the provenance-linked DNS Sigma rule and sinkhole/block verified phishing domains in corporate DNS.",
+                "action": "Deploy the provenance-linked DNS Sigma rule and sinkhole/block verified malicious domains in corporate DNS.",
                 "validation": "Query DNS telemetry for historical hits over the past 30 days.",
             }
         )
@@ -306,8 +306,8 @@ class MicroSlotReportGenerator:
         return f"{'#' * slot.heading_level} {slot.heading}"
 
     _LOW_SIGNAL_FACT_RE = re.compile(
-        r"(?:returned\s+0\b|has\s+no\s+(?:passive|indexed)\s+record|0\s+pulse\(s\),\s*0\s+passive\s+DNS|"
-        r"not\s+currently\s+listed|returned\s+HTTP\s+40[13])",
+        r"(?:returned\s+0\b|matched\s+0\b|has\s+no\s+(?:passive|indexed)\s+record|0\s+pulse\(s\),\s*0\s+passive\s+DNS|"
+        r"not\s+currently\s+listed|returned\s+HTTP\s+40[13]|malicious=0,\s+suspicious=0)",
         re.I,
     )
 

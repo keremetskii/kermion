@@ -614,7 +614,7 @@ class DualGraphStore:
             WHERE a.investigation_id = ?
               AND a.hop_depth <= ?
             GROUP BY e.id
-            ORDER BY e.pivot_quality_score DESC, min_hop ASC
+            ORDER BY min_hop ASC, e.pivot_quality_score DESC
             """,
             (investigation_id, max_hops),
         ).fetchall()

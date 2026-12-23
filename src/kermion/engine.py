@@ -317,6 +317,24 @@ class KermionEngine:
                         )
                         break
                     if pick:
+                        if getattr(pick, "working_hypothesis", ""):
+                            wh_text = pick.working_hypothesis.strip()[:220]
+                            existing_hyps = {
+                                h.title for h in self.store.get_exploration_nodes(inv.id, ExplorationNodeType.HYPOTHESIS)
+                            }
+                            if wh_text and wh_text not in existing_hyps:
+                                self.store.add_exploration_node(
+                                    investigation_id=inv.id,
+                                    node_type=ExplorationNodeType.HYPOTHESIS,
+                                    title=wh_text,
+                                    status=NodeStatus.RUNNING,
+                                    hop_depth=hop_depth,
+                                    content={
+                                        "working_hypothesis": wh_text,
+                                        "evidence_gap": getattr(pick, "evidence_gap", ""),
+                                        "target": f"{pick.entity_value}:{pick.connector_name}",
+                                    },
+                                )
                         for ent, hd, cnames in actionable:
                             if ent.canonical_value == pick.entity_value and pick.connector_name in cnames:
                                 chosen_entity, hop_depth, chosen_conn_name = ent, hd, pick.connector_name
@@ -329,7 +347,7 @@ class KermionEngine:
                     investigation_id=inv.id,
                     node_type=ExplorationNodeType.INTENT,
                     title=f"Pivot [{connector.name}] -> {entity.entity_type.value}:{entity.canonical_value}",
-                    status=NodeStatus.RUNNING,
+                    status=NodeStatus.COMPLETED,
                     priority=entity.pivot_quality_score,
                     hop_depth=hop_depth,
                     content={

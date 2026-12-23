@@ -221,3 +221,53 @@ def test_report_generator_excludes_reroute_cdn_ips_and_defangs_live_facts() -> N
     assert "lc.bonus202.org" not in bluf_section
     assert bluf_section.index("Vidar") < bluf_section.index("returned 0")
     store.close()
+
+
+def test_gtig_autopsy_fixes_ptr_hygiene_and_otx_pulse_cve_expansion() -> None:
+    from kermion.hygiene import PivotHygieneEngine
+    from kermion.models import HygieneAction
+
+    hyg = PivotHygieneEngine()
+    # ISP/VPS reverse-DNS PTR hostnames must be REROUTEd (never treated as C2/phishing domains!)
+    v1 = hyg.evaluate(EntityType.DOMAIN, "static.66.89.9.176.clients.your-server.de")
+    v2 = hyg.evaluate(EntityType.DOMAIN, "node-y.ll-118-174.static.totisp.net")
+    assert v1.action == HygieneAction.REROUTE and v1.category == "isp_vps_reverse_ptr"
+    assert v2.action == HygieneAction.REROUTE and v2.category == "isp_vps_reverse_ptr"
+
+    # Real adversary domain stays ALLOW
+    v_ok = hyg.evaluate(EntityType.DOMAIN, "lc.bonus202.org")
+    assert v_ok.action == HygieneAction.ALLOW
+
+    # OTX focused pulse expansion extracts CVEs and co-occurring campaign IPs (cardinality-gated)
+    def _otx_side_effect(url, **kwargs):
+        m = MagicMock()
+        m.status_code = 200
+        m.raise_for_status.return_value = None
+        if "/general" in url:
+            m.json.return_value = {
+                "pulse_info": {
+                    "pulses": [
+                        {"id": "pulse123", "name": "ARMORY CASTLE Exploits CVE-2026-123890", "tags": ["vsphere"]}
+                    ]
+                }
+            }
+        elif "/pulses/pulse123/indicators" in url:
+            m.json.return_value = {
+                "count": 3,
+                "results": [
+                    {"type": "IPv4", "indicator": "118.174.128.36"},
+                    {"type": "IPv4", "indicator": "118.174.128.38"},
+                    {"type": "CVE", "indicator": "CVE-2025-22457"},
+                ],
+            }
+        else:
+            m.json.return_value = {"passive_dns": []}
+        return m
+
+    with patch("requests.get", side_effect=_otx_side_effect):
+        res = AlienVaultOTXConnector(api_key="k").fetch(EntityType.IP, "118.174.128.34")
+        vals = {(et, v) for et, v, _ in res.entities}
+        assert (EntityType.CVE, "CVE-2026-123890") in vals
+        assert (EntityType.CVE, "CVE-2025-22457") in vals
+        assert (EntityType.IP, "118.174.128.36") in vals
+        assert (EntityType.IP, "118.174.128.38") in vals

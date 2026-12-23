@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -427,11 +428,68 @@ class AlienVaultOTXConnector(BaseConnector):
             (entity_type, value, {"otx_pulse_count": len(pulses), "otx_pulses": pulse_names})
         ]
         rels: list[tuple[EntityType, str, RelationshipType, EntityType, str, dict[str, Any]]] = []
+        cve_re = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.I)
+        noisy_pulse_re = re.compile(r"\b(?:honeypot|bruteforce|scanner|blocklist|tor exit|mass scan|ssh attack|firehol)\b", re.I)
+        pulse_cves: set[str] = set()
+        cooccurring_added = 0
+        pulses_expanded = 0
+
         for p in pulses[:8]:
+            if not isinstance(p, dict):
+                continue
+            pname = str(p.get("name", "")).strip()
+            pid = str(p.get("id", "")).strip()
             adv = p.get("adversary")
+            tags = p.get("tags") or []
             if adv:
                 entities.append((EntityType.INTRUSION_SET, str(adv), {"source": "alienvault_otx"}))
                 rels.append((EntityType.INTRUSION_SET, str(adv), RelationshipType.ASSOCIATED_WITH, entity_type, value, {"via": "otx_pulse"}))
+
+            # Extract CVEs cited in pulse titles/tags (e.g. CVE-2026-123890)
+            blob = f"{pname} {' '.join(str(t) for t in tags)}"
+            for cve in cve_re.findall(blob):
+                cve_u = cve.upper()
+                if cve_u not in pulse_cves:
+                    pulse_cves.add(cve_u)
+                    entities.append((EntityType.CVE, cve_u, {"source": "alienvault_otx_pulse", "pulse": pname[:80]}))
+                    rels.append((entity_type, value, RelationshipType.ASSOCIATED_WITH, EntityType.CVE, cve_u, {"via": "otx_pulse"}))
+
+            # Cardinality-gated campaign pulse expansion: fetch co-occurring indicators for up to 2 focused pulses
+            if pid and pname and not noisy_pulse_re.search(pname) and pulses_expanded < 2:
+                try:
+                    ind_url = f"https://otx.alienvault.com/api/v1/pulses/{quote(pid)}/indicators?limit=120"
+                    ir = requests.get(ind_url, headers={"X-OTX-API-KEY": self.api_key, "User-Agent": USER_AGENT}, timeout=DEFAULT_TIMEOUT)
+                    if ir.status_code == 200:
+                        ind_data = ir.json()
+                        ind_count = int(ind_data.get("count", len(ind_data.get("results", []))))
+                        if 1 < ind_count <= 120:
+                            pulses_expanded += 1
+                            camp_label = pname[:90]
+                            entities.append((EntityType.CAMPAIGN, camp_label, {"otx_pulse_id": pid, "indicator_count": ind_count}))
+                            rels.append((EntityType.CAMPAIGN, camp_label, RelationshipType.ASSOCIATED_WITH, entity_type, value, {"via": "otx_pulse"}))
+                            for ind in ind_data.get("results", [])[:35]:
+                                itype = str(ind.get("type", "")).lower()
+                                ival = str(ind.get("indicator", "")).strip()
+                                if not ival or ival.lower() == value.lower():
+                                    continue
+                                if itype == "ipv4":
+                                    entities.append((EntityType.IP, ival, {"source": "otx_pulse_cooccurrence", "pulse": camp_label}))
+                                    rels.append((EntityType.CAMPAIGN, camp_label, RelationshipType.ASSOCIATED_WITH, EntityType.IP, ival, {"via": "otx_pulse_cooccurrence"}))
+                                    cooccurring_added += 1
+                                elif itype in ("domain", "hostname"):
+                                    entities.append((EntityType.DOMAIN, ival.lower(), {"source": "otx_pulse_cooccurrence", "pulse": camp_label}))
+                                    rels.append((EntityType.CAMPAIGN, camp_label, RelationshipType.ASSOCIATED_WITH, EntityType.DOMAIN, ival.lower(), {"via": "otx_pulse_cooccurrence"}))
+                                    cooccurring_added += 1
+                                elif itype == "cve":
+                                    entities.append((EntityType.CVE, ival.upper(), {"source": "otx_pulse_cooccurrence", "pulse": camp_label}))
+                                    rels.append((EntityType.CAMPAIGN, camp_label, RelationshipType.ASSOCIATED_WITH, EntityType.CVE, ival.upper(), {"via": "otx_pulse_cooccurrence"}))
+                                    cooccurring_added += 1
+                                elif itype == "filehash-sha256":
+                                    entities.append((EntityType.SHA256, ival.lower(), {"source": "otx_pulse_cooccurrence", "pulse": camp_label}))
+                                    rels.append((EntityType.CAMPAIGN, camp_label, RelationshipType.ASSOCIATED_WITH, EntityType.SHA256, ival.lower(), {"via": "otx_pulse_cooccurrence"}))
+                                    cooccurring_added += 1
+                except Exception:
+                    pass
 
         # Also fetch free OTX passive DNS resolutions for domains/IPs
         pdns_count = 0
@@ -453,7 +511,10 @@ class AlienVaultOTXConnector(BaseConnector):
             except Exception:
                 pass
 
-        facts = [f"AlienVault OTX for {value}: {len(pulses)} pulse(s), {pdns_count} passive DNS record(s), sample={pulse_names[:3]}."]
+        facts = [
+            f"AlienVault OTX for {value}: {len(pulses)} pulse(s), {pdns_count} passive DNS record(s), "
+            f"pulse_cves={sorted(pulse_cves)}, cooccurring_iocs={cooccurring_added}, sample={pulse_names[:3]}."
+        ]
         return ConnectorResult(
             source_name=self.name,
             query_ref=url,
@@ -469,12 +530,13 @@ class ShodanSearchConnector(BaseConnector):
     """Shodan API host & artifact search (requires SHODAN_API_KEY; unlocks favicon/SSL/C2 hunting)."""
 
     name = "shodan_api"
-    supported_entity_types = (EntityType.IP, EntityType.FAVICON_HASH, EntityType.JA4_FINGERPRINT)
+    supported_entity_types = (EntityType.IP, EntityType.FAVICON_HASH, EntityType.JA4_FINGERPRINT, EntityType.CERTIFICATE)
     is_external = True
     is_active = False
     min_interval_seconds = 1.2
 
-    MAX_ARTIFACT_PIVOT_HOSTS = 250  # Global Cardinality Gate: reject generic default favicons/JARMs
+    MAX_ARTIFACT_PIVOT_HOSTS = 250  # Global Cardinality Gate: reject generic default favicons/JARMs/certs
+    MAX_SUBNET_ORB_NEIGHBORS = 15   # Strict /24 neighbor cap for ORB/relay clustering
 
     def __init__(self, api_key: str | None = None, max_artifact_pivot_hosts: int | None = None) -> None:
         super().__init__()
@@ -508,19 +570,62 @@ class ShodanSearchConnector(BaseConnector):
                     fhash = str(fav["hash"])
                     entities.append((EntityType.FAVICON_HASH, fhash, {"source": "shodan_api"}))
                     rels.append((EntityType.IP, value, RelationshipType.ASSOCIATED_WITH, EntityType.FAVICON_HASH, fhash, {"via": "http_favicon"}))
-            facts = [f"Shodan host {value}: org={org}, asn={asn}, ports={ports[:15]}."]
+                ssl_blk = item.get("ssl") or {}
+                if isinstance(ssl_blk, dict):
+                    jarm = ssl_blk.get("jarm")
+                    if jarm and jarm != "0" * 62:
+                        entities.append((EntityType.JA4_FINGERPRINT, str(jarm), {"kind": "jarm", "source": "shodan_api"}))
+                        rels.append((EntityType.IP, value, RelationshipType.ASSOCIATED_WITH, EntityType.JA4_FINGERPRINT, str(jarm), {"via": "shodan_jarm"}))
+                    fp256 = ((ssl_blk.get("cert") or {}).get("fingerprint") or {}).get("sha256")
+                    if fp256:
+                        ckey = f"sha256:{fp256}"
+                        entities.append((EntityType.CERTIFICATE, ckey, {"source": "shodan_api"}))
+                        rels.append((EntityType.IP, value, RelationshipType.USES_CERTIFICATE, EntityType.CERTIFICATE, ckey, {"via": "shodan_ssl"}))
+
+            # Strictly cardinality-gated /24 neighbor cluster check for ORB/VPN/management relays
+            orb_ports = [p for p in (4444, 8443, 1723) if p in ports]
+            subnet_neighbors = 0
+            if orb_ports and value.count(".") == 3:
+                prefix_24 = ".".join(value.split(".")[:3]) + ".0/24"
+                nb_q = f"net:{prefix_24} port:{orb_ports[0]}"
+                try:
+                    nb_r = requests.get(
+                        f"https://api.shodan.io/shodan/host/search?key={quote(self.api_key)}&query={quote(nb_q)}",
+                        headers={"User-Agent": USER_AGENT},
+                        timeout=DEFAULT_TIMEOUT,
+                    )
+                    if nb_r.status_code == 200:
+                        nb_data = nb_r.json()
+                        nb_total = int(nb_data.get("total", 0))
+                        if 1 < nb_total <= self.MAX_SUBNET_ORB_NEIGHBORS:
+                            for nm in nb_data.get("matches", [])[: self.MAX_SUBNET_ORB_NEIGHBORS]:
+                                nip = str(nm.get("ip_str", "")).strip()
+                                if nip and nip != value:
+                                    entities.append((EntityType.IP, nip, {"source": "shodan_subnet_orb_neighbor", "subnet_24": prefix_24, "matched_port": orb_ports[0]}))
+                                    rels.append((EntityType.IP, value, RelationshipType.ASSOCIATED_WITH, EntityType.IP, nip, {"via": f"shodan_subnet_port:{orb_ports[0]}"}))
+                                    subnet_neighbors += 1
+                except Exception:
+                    pass
+
+            facts = [f"Shodan host {value}: org={org}, asn={asn}, ports={ports[:15]}, /24_orb_neighbors={subnet_neighbors}."]
             return ConnectorResult(
                 source_name=self.name,
                 query_ref=f"https://api.shodan.io/shodan/host/{value}",
-                raw_payload={"ip": value, "org": org, "asn": asn, "ports": ports},
+                raw_payload={"ip": value, "org": org, "asn": asn, "ports": ports, "subnet_neighbors": subnet_neighbors},
                 entities=entities,
                 relationships=rels,
                 facts=facts,
                 root_origin_id=f"shodan_host:{value}",
             )
 
-        # Artifact search (favicon hash or JA4/JARM) with Global Cardinality Gate
-        query = f"http.favicon.hash:{value}" if entity_type == EntityType.FAVICON_HASH else f"ssl.jarm:{value}"
+        # Artifact search (favicon hash, JARM, or SSL cert SHA-256) with Global Cardinality Gate
+        if entity_type == EntityType.FAVICON_HASH:
+            query = f"http.favicon.hash:{value}"
+        elif entity_type == EntityType.CERTIFICATE:
+            clean_fp = value.split(":", 1)[1] if ":" in value else value
+            query = f"ssl.cert.fingerprint:{clean_fp}"
+        else:
+            query = f"ssl.jarm:{value}"
         url = f"https://api.shodan.io/shodan/host/search?key={quote(self.api_key)}&query={quote(query)}"
         resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=DEFAULT_TIMEOUT)
         resp.raise_for_status()

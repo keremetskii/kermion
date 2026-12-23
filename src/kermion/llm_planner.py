@@ -35,7 +35,41 @@ class PlannedIntentDecision:
     entity_value: str
     connector_name: str
     rationale: str
+    working_hypothesis: str = ""
+    evidence_gap: str = ""
     stop_investigation: bool = False
+
+
+_LOW_SIGNAL_EVIDENCE_RE = re.compile(
+    r"(?:returned\s+0\b|matched\s+0\b|has\s+no\s+(?:passive|indexed)\s+record|"
+    r"0\s+pulse\(s\),\s*0\s+passive\s+DNS|returned\s+HTTP\s+40[13]|"
+    r"malicious=0,\s+suspicious=0|not\s+currently\s+listed)",
+    re.I,
+)
+
+
+def _select_high_signal_facts(store: DualGraphStore, investigation_id: str, limit: int = 16) -> list[dict[str, str]]:
+    """Prioritize high-signal positive telemetry (pulses, CVEs, Shodan ports, VT hits, RDAP) over empty zero-hit facts."""
+    fact_nodes = store.get_exploration_nodes(investigation_id, ExplorationNodeType.FACT)
+    receipts = store.get_investigation_receipts(investigation_id)
+    rec_map = {r.id: r for r in receipts}
+
+    scored: list[tuple[int, int, str, str]] = []
+    idx = 0
+    for fn in fact_nodes:
+        rec = rec_map.get(fn.evidence_receipt_id or "")
+        grade = fn.admiralty_grade or (f"{rec.source_reliability}3" if rec else "C3")
+        for ft in fn.content.get("facts", []):
+            txt = str(ft)[:260]
+            idx += 1
+            rank = 1 if _LOW_SIGNAL_EVIDENCE_RE.search(txt) else 0
+            scored.append((rank, idx, txt, grade))
+
+    scored.sort(key=lambda t: (t[0], t[1]))
+    return [
+        {"id": f"E{i}", "label": txt, "admiralty": grade}
+        for i, (_, _, txt, grade) in enumerate(scored[:limit], start=1)
+    ]
 
 
 class AutonomousLLMPlanner:
@@ -62,7 +96,32 @@ class AutonomousLLMPlanner:
             h.content.get("hint", "")
             for h in store.get_exploration_nodes(inv.id, ExplorationNodeType.HINT)
         ]
-        # Build compact, intent-scoped projection (never dumps raw untrusted HTML!)
+        prior_hyps = [
+            h.title
+            for h in store.get_exploration_nodes(inv.id, ExplorationNodeType.HYPOTHESIS)
+        ][-4:]
+        high_signal_facts = _select_high_signal_facts(store, inv.id, limit=10)
+
+        # Stratified frontier view: round-robin across entity types so 16 CVEs can NEVER starve seed IPs/Domains/Certs!
+        by_type: dict[str, list[tuple[EntityRecord, int, list[str]]]] = {}
+        for item in candidates:
+            by_type.setdefault(item[0].entity_type.value, []).append(item)
+        stratified: list[tuple[EntityRecord, int, list[str]]] = []
+        idx_rr = 0
+        while len(stratified) < 14:
+            added = False
+            for et_key in list(by_type.keys()):
+                bucket = by_type[et_key]
+                if idx_rr < len(bucket):
+                    stratified.append(bucket[idx_rr])
+                    added = True
+                    if len(stratified) >= 14:
+                        break
+            if not added:
+                break
+            idx_rr += 1
+
+        # Build compact, intent-scoped projection WITH collected evidence & working hypotheses!
         cand_view = [
             {
                 "entity_type": ent.entity_type.value,
@@ -71,19 +130,26 @@ class AutonomousLLMPlanner:
                 "pivot_quality_score": ent.pivot_quality_score,
                 "available_connectors": conns,
             }
-            for ent, hop, conns in candidates[:12]
+            for ent, hop, conns in stratified
         ]
 
         sys_prompt = (
-            "You are the Kermion CTI Planner Strategist. Select the SINGLE highest-value next passive pivot "
-            "from the candidate list to achieve the investigation objective while respecting Analyst Hints. "
+            "You are the Kermion Hypothesis-Driven CTI Strategist. Reason strictly from the collected facts "
+            "and current working hypotheses to identify the biggest evidence gap, then pick the SINGLE highest-value "
+            "next passive pivot `(entity_value, connector_name)` that best tests or falsifies your working hypothesis. "
+            "Prioritize connectors likely to yield infrastructure/campaign links (alienvault_otx, shodan_api, virustotal_passive, "
+            "rdap, doh, cisa_kev, first_epss) over empty sources. "
             "Respond ONLY with valid JSON: "
-            '{"entity_value": "...", "connector_name": "...", "rationale": "...", "stop_investigation": false}'
+            '{"working_hypothesis": "concise current theory grounded in facts", '
+            '"evidence_gap": "what single question this pivot answers", '
+            '"entity_value": "...", "connector_name": "...", "rationale": "...", "stop_investigation": false}'
         )
         user_prompt = json.dumps(
             {
                 "objective": inv.objective,
                 "analyst_hints": hints,
+                "prior_working_hypotheses": prior_hyps,
+                "collected_high_signal_facts": high_signal_facts,
                 "budget_remaining": max(0, inv.max_intents - inv.intents_executed),
                 "candidates": cand_view,
             },
@@ -91,10 +157,17 @@ class AutonomousLLMPlanner:
         )
 
         try:
-            resp = self.router.complete(sys_prompt, user_prompt, tlp=inv.tlp_level, role="planner")
+            resp = self.router.complete(sys_prompt, user_prompt, tlp=inv.tlp_level, role="fast")
             parsed = _extract_json_block(resp.text)
             if parsed.get("stop_investigation") is True:
-                return PlannedIntentDecision("", "", str(parsed.get("rationale", "Goal met")), stop_investigation=True)
+                return PlannedIntentDecision(
+                    "",
+                    "",
+                    str(parsed.get("rationale", "Goal met")),
+                    working_hypothesis=str(parsed.get("working_hypothesis", "")),
+                    evidence_gap=str(parsed.get("evidence_gap", "")),
+                    stop_investigation=True,
+                )
             chosen_val = str(parsed.get("entity_value", "")).strip()
             chosen_conn = str(parsed.get("connector_name", "")).strip()
             # Deterministic verification: LLM can ONLY pick an actual valid (entity, connector) pair!
@@ -104,6 +177,8 @@ class AutonomousLLMPlanner:
                         entity_value=chosen_val,
                         connector_name=chosen_conn,
                         rationale=str(parsed.get("rationale", "LLM strategist pick")),
+                        working_hypothesis=str(parsed.get("working_hypothesis", "")),
+                        evidence_gap=str(parsed.get("evidence_gap", "")),
                     )
         except Exception:
             pass
@@ -127,26 +202,13 @@ class AutonomousLLMPlanner:
             raise ValueError(f"Investigation {investigation_id} not found.")
 
         entities = [e for e in store.get_investigation_entities(inv.id) if e.hygiene_status != HygieneAction.BLOCK]
-        fact_nodes = store.get_exploration_nodes(inv.id, ExplorationNodeType.FACT)
-        receipts = store.get_investigation_receipts(inv.id)
-        rec_map = {r.id: r for r in receipts}
-
-        evidence_summary = []
-        for idx, fn in enumerate(fact_nodes[:12], start=1):
-            rec = rec_map.get(fn.evidence_receipt_id or "")
-            for ft in fn.content.get("facts", [])[:2]:
-                evidence_summary.append(
-                    {
-                        "id": f"E{idx}",
-                        "label": str(ft)[:180],
-                        "admiralty": fn.admiralty_grade or (f"{rec.source_reliability}3" if rec else "C3"),
-                    }
-                )
+        evidence_summary = _select_high_signal_facts(store, inv.id, limit=16)
 
         sys_prompt = (
             "You are an isolated CTI Devil's Advocate analyst executing Richards Heuer's Analysis of Competing Hypotheses (ACH). "
-            "Propose 3 mutually exclusive hypotheses (H1 primary, H2 competing actor/motive, H3 benign/coincidence/false-flag) "
-            "and score each evidence item using strictly CC, C, N, I, II, or ABSENT_I. "
+            "Propose 3 mutually exclusive hypotheses (H1 primary, H2 competing actor/motive/conflation, H3 benign/coincidence/false-flag) "
+            "grounded STRICTLY in the provided evidence (NEVER invent named threat groups or malware families absent from the evidence!). "
+            "Score each evidence item using strictly CC, C, N, I, II, or ABSENT_I. "
             "Return ONLY valid JSON: "
             '{"hypotheses": [{"code":"H1","statement":"...","is_devils_advocate":false}], '
             '"scores": [{"evidence_id":"E1","ratings":{"H1":"CC","H2":"I","H3":"II"}}]}'
