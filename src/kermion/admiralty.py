@@ -26,6 +26,7 @@ SOURCE_RELIABILITY_REGISTRY: dict[str, str] = {
     "crt_sh": "A",
     "nvd_api_2": "A",
     "first_party_telemetry": "A",
+    "duckdb_sql_hunter": "A",
     # B — Usually reliable (established technical scanners & curated research indices)
     "shodan_internetdb": "B",
     "shodan_api": "B",

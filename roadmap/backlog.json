@@ -1,7 +1,7 @@
 {
   "project": "Kermion (ARTEX for CTI)",
   "version": "0.1.0-alpha.0",
-  "updated_at": "2026-12-15",
+  "updated_at": "2026-12-23",
   "epics": [
     {
       "id": "E01",
@@ -778,9 +778,9 @@
     {
       "id": "CF-072",
       "epic": "E12",
-      "title": "Large-Scale Telemetry SQL Hunting Engine (DuckDB + Parquet + optional BigQuery backend for multi-million-row API/LLM/HTTP log hunting via window functions & recursive CTEs)",
+      "title": "Large-Scale Telemetry SQL Hunting Engine (DuckDB + Parquet + BigQuery ANSI SQL for multi-million-row AI/LLM abuse hunting via window functions & recursive CTEs)",
       "phase": "v0.5",
-      "status": "next",
+      "status": "done",
       "priority": "P0",
       "data_mode": "Local/BigQuery",
       "module": "src/kermion/telemetry/"

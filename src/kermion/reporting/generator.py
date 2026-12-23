@@ -452,6 +452,13 @@ class MicroSlotReportGenerator:
         for attempt in range(1, self.max_repairs + 2):
             prompt = self._build_micro_prompt(slot, slot_facts, factsheet, profile, prior_violations=prior_fixes)
             draft = llm_callback(prompt, slot, attempt).strip()
+            # Strip accidental duplicate section heading if the LLM echoed `## Heading` / `### Heading`
+            draft = re.sub(
+                rf"^\s*#{{1,6}}\s+{re.escape(slot.heading)}\s*\n+",
+                "",
+                draft,
+                flags=re.I,
+            ).strip()
             report = self.linter.lint_slot(
                 slot.slot_id,
                 draft,

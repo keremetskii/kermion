@@ -564,5 +564,88 @@ def eval_cmd(track: str, profile: str, fmt: str, out: str | None) -> None:
         click.echo(rendered)
 
 
+@main.command("hunt-ai")
+@click.option("--parquet", "parquet_path", type=click.Path(exists=True), default=None, help="Existing Parquet telemetry file to hunt.")
+@click.option("--rows", default=100_000, type=int, help="Synthetic benchmark rows to generate when --parquet is omitted (e.g. 1000000).")
+@click.option("--seed", default=42, type=int, help="Deterministic seed for synthetic Parquet generation.")
+@click.option("--out", default=None, help="Optional Markdown scorecard output file path.")
+@click.option("--export-bigquery", default=None, help="Optional directory to export BigQuery Standard SQL (.sql) files.")
+@click.option("--keep-parquet", default=None, help="Optional path to save generated synthetic Parquet file.")
+@click.option("--db", default=None, help="Optional Dual-Graph SQLite DB path to ingest confirmed SQL hunt hits.")
+def hunt_ai_cmd(
+    parquet_path: str | None,
+    rows: int,
+    seed: int,
+    out: str | None,
+    export_bigquery: str | None,
+    keep_parquet: str | None,
+    db: str | None,
+) -> None:
+    """Hunt Frontier AI abuse (Model Extraction, Jailbreak Fuzzing, Cyber-Ops, Key Hijack) over Parquet via DuckDB SQL."""
+    import tempfile
+
+    from .telemetry import (
+        DuckDBTelemetryHunter,
+        export_bigquery_sql_bundle,
+        generate_ai_telemetry_parquet,
+        ingest_hunt_findings_to_dual_graph,
+        render_hunt_scorecard_markdown,
+    )
+
+    temp_dir: tempfile.TemporaryDirectory[str] | None = None
+    try:
+        if parquet_path is None:
+            if keep_parquet:
+                pq_target = Path(keep_parquet)
+            else:
+                temp_dir = tempfile.TemporaryDirectory(prefix="kermion_ai_hunt_")
+                pq_target = Path(temp_dir.name) / f"ai_api_logs_{rows}.parquet"
+            ds = generate_ai_telemetry_parquet(pq_target, total_rows=rows, seed=seed)
+            click.echo(
+                f"Generated {ds.total_rows:,} AI API log rows ({ds.file_size_mb:.2f} MB ZSTD Parquet) "
+                f"in {ds.generation_seconds:.2f}s"
+            )
+            target_file = ds.parquet_path
+        else:
+            target_file = Path(parquet_path)
+
+        hunter = DuckDBTelemetryHunter()
+        report = hunter.run_parquet_suite(target_file, run_recursive_pivot=True)
+        md = render_hunt_scorecard_markdown(report)
+
+        if export_bigquery:
+            files = export_bigquery_sql_bundle(export_bigquery)
+            click.echo(f"Exported {len(files)} BigQuery Standard SQL playbooks -> {Path(export_bigquery).resolve()}")
+
+        if db:
+            store = DualGraphStore(db)
+            try:
+                engine = KermionEngine(store=store)
+                inv = engine.start_investigation(
+                    title=f"AI Telemetry SQL Hunt ({target_file.name})",
+                    objective="Hunt Model Extraction, Jailbreak Fuzzing, Cyber-Ops Misuse, and Hijacked API Keys.",
+                    seed_type=EntityType.DOMAIN,
+                    seed_value="ai-telemetry.local",
+                )
+                bridged = ingest_hunt_findings_to_dual_graph(store, inv.id, report)
+                click.echo(
+                    f"Ingested into Dual-Graph ({inv.id[:8]}): receipts={bridged['receipts_minted']}, "
+                    f"entities={bridged['entities_linked']}, facts={bridged['facts_added']}"
+                )
+            finally:
+                store.close()
+
+        if out:
+            out_p = Path(out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(md, encoding="utf-8")
+            click.echo(f"Wrote SQL hunting scorecard -> {out_p.resolve()}")
+        else:
+            click.echo(md)
+    finally:
+        if temp_dir is not None:
+            temp_dir.cleanup()
+
+
 if __name__ == "__main__":
     main()

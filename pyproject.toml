@@ -27,6 +27,10 @@ Issues = "https://github.com/keremetskii/kermion/issues"
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "duckdb>=1.1",
+]
+analytics = [
+    "duckdb>=1.1",
 ]
 postgres = [
     "psycopg[binary]>=3.2",
@@ -61,3 +65,4 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+addopts = ["--capture=sys"]
