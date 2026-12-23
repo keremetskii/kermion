@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/license-Apache--2.0-58a6ff?style=flat-square" alt="Apache-2.0 License" />
   <img src="https://img.shields.io/badge/python-3.11%2B-6366f1?style=flat-square" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/go-1.22%20egress%20proxy-00add8?style=flat-square" alt="Go 1.22 Egress Proxy" />
-  <img src="https://img.shields.io/badge/MCP-29%20tools%20(BYO--MCP%20Sidecar)-a855f7?style=flat-square" alt="MCP v2 Sidecar Server" />
+  <img src="https://img.shields.io/badge/MCP-32%20tools%20(11--tool%20Sidecar)-a855f7?style=flat-square" alt="MCP v2 Sidecar Server" />
   <img src="https://img.shields.io/badge/default-PAP%3APASSIVE__ONLY-3fb950?style=flat-square" alt="Passive Only" />
 </p>
 
@@ -78,7 +78,15 @@ Most "AI Threat Intelligence agents" fail in real SOC and CTI workflows for four
 
 Already using **Claude Code Enterprise**, **Google Gemini CLI**, or **Cursor** alongside your organization's commercial or internal MCP servers (**GTIG/VirusTotal Enterprise, Splunk/BigQuery/Sentinel SIEM, CrowdStrike/Defender EDR, Recorded Future**)? You do **not** need any separate LLM or OSINT API keys.
 
-Run Kermion in **`--sidecar-only`** mode (`29` deterministic CTI tools + `5` structured analyst prompts, zero outbound network calls) under a hard `--tlp-max` ceiling—your host frontier model queries *your* commercial MCPs while Kermion acts as the deterministic cognitive & security harness: minting immutable SHA-256 receipts (`record_evidence`), blocking cross-MCP TLP/RFC1918 exfiltration (`check_egress_guard`), enforcing Pivot Hygiene, performing non-monotonic Belief Revision (`retract_evidence`), scoring Richards Heuer ACH, fingerprinting C2/SNI-masquerading infrastructure, detecting multi-turn/sharded AI misuse (`analyze_misuse_trajectory`), linting ICD 203 prose, and exporting self-verifying ZIP bundles:
+Run Kermion in **`--sidecar-only --toolset sidecar`** mode (**`11` lean core tools** cutting Turn-0 schema tokens by **`-55.9%`** + offline Okapi BM25 `discover_kermion_tools` over all `32` tools, zero outbound network calls) under a hard `--tlp-max` ceiling—or run **1-command onboarding** (`kermion init --client claude-code|gemini-cli|cursor`) to install **involuntary `PreToolUse`/`PostToolUse` hooks** and wrap any commercial MCP behind **`kermion mcp-proxy`** (automatically enforcing Bell-LaPadula even if the LLM is prompt-injected, minting SHA-256 receipts, and compacting `50KB+` JSON bloat by **`-99%`**):
+
+```bash
+# 1-command onboarding (MCP config + involuntary PreToolUse/PostToolUse hooks + starter Org Twin)
+kermion init --client claude-code --toolset sidecar --tlp-max AMBER
+
+# Or transparently proxy ANY external commercial stdio MCP server:
+kermion mcp-proxy --server-name gtig --server-tlp GREEN --db kermion_data/kermion.db -- <your-mcp-cmd>
+```
 
 ```json
 {
@@ -89,7 +97,8 @@ Run Kermion in **`--sidecar-only`** mode (`29` deterministic CTI tools + `5` str
         "-m", "kermion.mcp_server",
         "--db", "kermion_data/kermion.db",
         "--tlp-max", "AMBER",
-        "--sidecar-only"
+        "--sidecar-only",
+        "--toolset", "sidecar"
       ]
     }
   }
@@ -99,11 +108,11 @@ Run Kermion in **`--sidecar-only`** mode (`29` deterministic CTI tools + `5` str
 *(Want Kermion to also run built-in keyless/free passive OSINT connectors when no commercial MCPs are connected? Swap `--sidecar-only` for `--live-connectors`.)*
 
 <details>
-<summary><b>All 29 Built-In MCP Tools</b> (click to expand)</summary>
+<summary><b>All 32 Built-In MCP Tools</b> (11 lean tools in <code>--toolset sidecar</code> + BM25 <code>discover_kermion_tools</code>)</summary>
 
 | Category | MCP Tools |
 | :--- | :--- |
-| **Bring-Your-Own-MCP Sidecar & Belief Revision** | `open_investigation`, `record_evidence`, `check_egress_guard`, `retract_evidence`, `get_factsheet` |
+| **Bring-Your-Own-MCP Sidecar, Continuity & Discovery** | `open_investigation`, `resume_investigation`, `add_handoff_note`, `record_evidence`, `check_egress_guard`, `retract_evidence`, `get_factsheet`, `discover_kermion_tools` |
 | **Investigation & Dual-Graph** | `investigate_indicator`, `ingest_advisory_text`, `check_pivot_hygiene`, `fingerprint_infrastructure`, `list_investigations`, `search_intel_graph`, `get_entity_details`, `find_silent_overlaps`, `get_verified_receipts`, `get_receipt_detail`, `verify_audit_ledger` |
 | **Hypothesis Reasoning & Deliverables** | `propose_hypothesis_driven_step`, `evaluate_ach_matrix`, `evaluate_framework`, `lint_cti_draft`, `export_investigation_artifacts`, `export_evidence_bundle`, `dreamer_reflect` |
 | **Frontier AI Defense, ML & Triage** | `analyze_misuse_trajectory`, `hunt_ai_telemetry_parquet`, `scan_agent_trace`, `cluster_campaigns`, `triage_security_artifact` (`alias \| ssvc \| fake_poc`), `knowledge_lookup` |

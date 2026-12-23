@@ -2,6 +2,21 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.4.0] - 2026-12-23
+
+**Zero-Friction Involuntary Sidecar, Payload Compaction Proxy & Cross-Session Continuity Release (`Goal 1`).** Upgrades Kermion from advisory sidecar tools into involuntary code-level MCP enforcement that even a prompt-injected host LLM cannot bypass, while cutting MCP context bloat and eliminating cross-chat investigation amnesia.
+
+### Added
+- **Transparent MCP Security & Compaction Proxy (`src/kermion/mcp_proxy.py`, CLI `kermion mcp-proxy` + `kermion hook pre-tool` / `post-tool`, `CF-081`):**
+  - `MCPInterceptionGateway` + `StdioMCPProxy` (1 MiB JSON-RPC line cap): involuntarily enforces multi-encoding Bell-LaPadula & RFC1918/SSRF egress blocking (JSON-RPC `-32003` / Claude Code `PreToolUse` exit code `2`) even when a hijacked LLM skips `check_egress_guard`.
+  - Automatic Stage-1 ML response quarantine, immutable SHA-256 `EvidenceReceipt` minting, ARTEX-style JSON-safe 128-bit nonce framing (`[[KERMION_MCP_DATA nonce=...]]`), and deterministic payload compaction (`52 KB -> 363 B`, **`-99.3%`** on bloated commercial JSON while preserving lossless raw payloads inside receipts).
+- **Progressive Tool Disclosure & 1-Command Onboarding (`src/kermion/mcp_server.py`, `cli.py`, `CF-082`):**
+  - Added `--toolset sidecar|cti|frontier-ai|full` (`sidecar` exposes `11` core tools vs. `32` in `full`, cutting Turn-0 `tools/list` schema bytes by **`-55.9%`**) plus offline Okapi BM25 `discover_kermion_tools` (ARTEX `toolrag.go` lexical projection obeying `--sidecar-only` boundaries).
+  - Added `kermion init --client claude-code|gemini-cli|cursor [--samples-dir ...]` generating lean MCP configs, involuntary `PreToolUse`/`PostToolUse` hooks, starter `.kermion/org_profile.json`, and optional team house-style extraction.
+- **Cross-Session State Capsule & Secret-Scrubbed Shift Handoff (`src/kermion/sidecar.py`, `policy.py`, `CF-083`):**
+  - Added `resume_investigation` (`<1.5k`-token State Capsule with PIRs, ACH leader/margin/Linchpins, retracted dead-ends, top 3 falsifying pivots, and teammate handoff notes) and `add_handoff_note` with ARTEX `debrief.go`-inspired `scrub_secrets()` credential redaction (PEM keys, JWTs, API keys, Bearer tokens, Cookies, passwords).
+- **End-to-End Proxy, Hook & Continuity Test Suite (`tests/test_mcp_proxy_hooks_and_resume.py`):** Verifies involuntary 6-encoding hijack blocking, live downstream stdio subprocess proxying, exit-code-2 Claude Code hook blocking, `>=90%` compaction, BM25 discovery, secret scrubbing, cross-session resume, and `kermion init`.
+
 ## [0.3.3] - 2026-12-23
 
 **Formal Property-Based Kernel Invariants, Bell-LaPadula Fuzzing Hardening & Staff Architecture Reference Release.** Closes the `v0.3.x` Frontier Sidecar hardening series with continuous adversarial fuzzing across 5 core kernel invariants and a complete Staff-grade architectural trade-off reference.

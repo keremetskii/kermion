@@ -1,6 +1,6 @@
 {
   "project": "Kermion (ARTEX for CTI)",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "updated_at": "2026-12-23",
   "epics": [
     {
@@ -870,17 +870,17 @@
       "epic": "E04",
       "title": "Transparent MCP Security & Compaction Proxy (kermion mcp-proxy) + Claude Code / Gemini CLI PreToolUse & PostToolUse Hooks (involuntary Bell-LaPadula egress guard, auto ML quarantine, auto SHA-256 receipts & JSON bloat compaction)",
       "phase": "v0.4",
-      "status": "next_up",
+      "status": "done",
       "priority": "P0",
       "data_mode": "Local/Internal",
-      "module": "src/kermion/mcp_proxy.py + configs/hooks/"
+      "module": "src/kermion/mcp_proxy.py + src/kermion/cli.py"
     },
     {
       "id": "CF-082",
       "epic": "E04",
-      "title": "Progressive MCP Tool Disclosure (--toolset sidecar|cti|frontier-ai|full) & 1-Command Onboarding (kermion init for Claude Code, Gemini CLI & Cursor)",
+      "title": "Progressive MCP Tool Disclosure (--toolset sidecar|cti|frontier-ai|full + Okapi BM25 discover_kermion_tools) & 1-Command Onboarding (kermion init for Claude Code, Gemini CLI & Cursor)",
       "phase": "v0.4",
-      "status": "planned",
+      "status": "done",
       "priority": "P0",
       "data_mode": "Local",
       "module": "src/kermion/mcp_server.py + src/kermion/cli.py"
@@ -888,19 +888,19 @@
     {
       "id": "CF-083",
       "epic": "E01",
-      "title": "Cross-Session State Capsule & Shift Handoff (resume_investigation <1.5k-token brief + add_handoff_note for multi-chat & teammate continuity)",
+      "title": "Cross-Session State Capsule & Shift Handoff (resume_investigation <1.5k-token brief + secret-scrubbed add_handoff_note for multi-chat & teammate continuity)",
       "phase": "v0.4",
-      "status": "planned",
+      "status": "done",
       "priority": "P0",
       "data_mode": "Local",
-      "module": "src/kermion/sidecar.py + src/kermion/storage.py"
+      "module": "src/kermion/sidecar.py + src/kermion/policy.py"
     },
     {
       "id": "CF-084",
       "epic": "E02",
       "title": "Deterministic IOC Decay, Aging & Sighting Engine (type-specific half-lives, valid_until TTL, positive sighting refresh, FP instant revocation & decay-filtered SIEM watchlist export)",
       "phase": "v0.5",
-      "status": "planned",
+      "status": "next_up",
       "priority": "P0",
       "data_mode": "Local",
       "module": "src/kermion/decay.py"
