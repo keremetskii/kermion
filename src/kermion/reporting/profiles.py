@@ -116,6 +116,7 @@ class FactSheet:
     generated_utc: str = ""
     facts: list[FactItem] = field(default_factory=list)
     indicators: list[IndicatorRecord] = field(default_factory=list)
+    hunting_leads: list[IndicatorRecord] = field(default_factory=list)
     intelligence_gaps: list[str] = field(default_factory=list)
     mitigations: list[dict[str, str]] = field(default_factory=list)
     detections: dict[str, str] = field(default_factory=dict)
@@ -139,6 +140,9 @@ class FactSheet:
         for ind in self.indicators:
             allowed.add(ind.technical_value.lower())
             allowed.add(ind.display_value.lower())
+        for ld in self.hunting_leads:
+            allowed.add(ld.technical_value.lower())
+            allowed.add(ld.display_value.lower())
         return allowed
 
 

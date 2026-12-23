@@ -237,7 +237,8 @@ def scan_tool_for_poisoning(tool: MCPToolDescriptor, policy: SecurityPolicyEngin
     )
     hits: list[str] = []
     q = policy.quarantine_untrusted_text(blob)
-    hits.extend(q.matched_patterns)
+    if q.prompt_injection_detected:
+        hits.extend(q.matched_patterns or ["ml_prompt_injection"])
     for name, pat in MCP_TOOL_POISONING_PATTERNS:
         if pat.search(blob):
             hits.append(name)

@@ -281,6 +281,46 @@ class CTIReportLinter:
                     )
                 )
 
+            # Tier 4b: ACH Tie-Breaker & Confidence Cap Guard (ICD 203 Overconfidence Prevention)
+            if factsheet.ach_summary and factsheet.ach_summary.get("confidence_cap") in ("Low", "Moderate"):
+                ach_cap = str(factsheet.ach_summary["confidence_cap"])
+                ach_fids = {f.id for f in factsheet.facts if f.source_name == "ach_engine"}
+                cites_ach = any(f"[{fid}]" in sent for fid in ach_fids)
+                if re.search(r"\bhigh\s+confidence\b", sent, re.I) and (
+                    cites_ach or re.search(r"\bexclusively\b|\battributed\b|\bdedicated\s+assets\b", sent, re.I)
+                ):
+                    violations.append(
+                        LintViolation(
+                            rule_id="ACH_CONFIDENCE_OVERCLAIM",
+                            severity="HARD_FAIL",
+                            slot_id=slot_id,
+                            matched_text=sent[:95],
+                            message=(
+                                f"ICD 203 overconfidence: claimed High Confidence on attribution despite ACH "
+                                f"margin={factsheet.ach_summary.get('margin', 0.0)} (cap={ach_cap})."
+                            ),
+                            repair_instruction=(
+                                f"Lower attribution confidence to '[{ach_cap} Confidence]', remove 'exclusively', "
+                                "and note the unresolved competing hypothesis."
+                            ),
+                        )
+                    )
+                if (
+                    factsheet.ach_summary.get("is_tie")
+                    and re.search(r"\bexclusively\s+(?:operates?|operated|attributed|controlled)\b", sent, re.I)
+                    and not re.search(r"\b(?:unresolved|tie|competing|alternative|conflation|orb|unconfirmed)\b", sent, re.I)
+                ):
+                    violations.append(
+                        LintViolation(
+                            rule_id="ACH_TIE_UNDISCLOSED",
+                            severity="HARD_FAIL",
+                            slot_id=slot_id,
+                            matched_text=sent[:95],
+                            message="Claimed exclusive attribution without disclosing unresolved ACH tie with Devil's Advocate hypothesis.",
+                            repair_instruction="Replace 'exclusively' with calibrated attribution language noting the competing ORB/alternative hypothesis remains unresolved.",
+                        )
+                    )
+
             # Tier 5a: Citation requirement on factual/analytical sentences
             if require_citations and factsheet.facts and not CITATION_RE.search(sent):
                 # Skip short headings/labels

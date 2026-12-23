@@ -49,6 +49,8 @@ Starting from a single Vidar infostealer subdomain (`lc[.]bonus202[.]org`), Kerm
 | **Competing Hypotheses** | Ranked 3 explanations (dedicated Vidar C2 vs. shared traffic system vs. benign parked domain) with explicit Devil's Advocate scoring. |
 | **Report & Detections** | Generated a citation-backed intelligence brief (`100/100` lint score, zero fallbacks, `$0.002` in Gemini API cost) plus STIX 2.1 and Sigma DNS detection rules. |
 
+**Blind GTIG Rediscovery Benchmark (`ARMORY CASTLE` vSphere campaign):** Given **only 2 seed IPs and 1 SHA-256 hash** (with 9/11 published IPs and 4/4 CVEs held out blind), Kermion autonomously rediscovered **`4/4` hidden CVEs** (`CVE-2025-22457`, `CVE-2026-102764`, `CVE-2026-123890`, `CVE-2026-59309`), **`2/9` hidden Thai ISP `/24` relay IPs** (segregated cleanly as Unverified Hunting Leads while skipping commercial VPS `/24` expansion on Hetzner `AS24940`), the campaign name **`ARMORY CASTLE`**, malware **`BONESAW` / `SAWSNAKE`**, and **2 hidden SHA-256 hashes** — while Frontier Pro ACH independently flagged multi-tenant ORB conflation (`H2`) and the ICD 203 confidence cap prevented overclaiming `High Confidence` on an unresolved tie.
+
 ---
 
 ## Quick Start (3 Minutes)
@@ -109,6 +111,7 @@ flowchart LR
 | Prioritize a vulnerability (CISA SSVC) | `kermion ssvc CVE-2024-21887 --kev --impact total --mission essential` |
 | Scan a downloaded GitHub PoC for hidden malware | `kermion poc-scan ./suspicious-poc` |
 | Audit an AI Agent / MCP execution trace | `kermion trace-scan configs/sample_agent_trace.json` |
+| Compile closed-loop ML/Sigma/MCP mitigations w/ regression diff | `kermion compile-mitigations --incident my_case --attack-file attacks.txt` |
 | Learn your team's report template from `.md`/`.docx` reports | `kermion extract-style sample.docx --profile-id my_team --name "My Team" --out style.json` |
 | Run the built-in security & ML accuracy benchmarks | `kermion eval --profile compare` |
 
@@ -172,10 +175,10 @@ flowchart TD
     Linter --> Out["Web Console · Markdown Briefs · STIX 2.1 · Sigma · YARA"]
 ```
 
-* **Dual-Graph Storage (`storage.py`, `storage_pg.py`, `sql/schema_postgres.sql`):** Separates the *Threat Reality Graph* (deduplicated bi-temporal entities & relationships) from the *Investigation Exploration Graph* (goals, intents, hypotheses, hints, and hygiene blocks) in SQLite or PostgreSQL 16, backed by a SHA-256 hash-chained audit ledger.
-* **Pivot Hygiene & Origin Unwrap (`hygiene.py`, `origin_unwrap.py`):** Blocks or reroutes CDN/cloud edges, RFC1918/metadata SSRF (`169.254.169.254`), sinkholes, domain parking, shared hosting density traps, bulk CAs, `misp-warninglists`, and high-cardinality Shodan artifacts (`>250` global hosts). Includes 5-signal Origin IP Unwrap behind CDNs and pure-Python `mmh3` favicon hashing.
-* **Analytical Rigor (`admiralty.py`, `ach.py`, `sats.py`, `frameworks/`):** Deterministic NATO 6×6 Admiralty grading with anti-circular-reporting (`root_origin_id` deduplication), Heuer's Analysis of Competing Hypotheses (ACH) with automated Linchpin flip-testing, Extended SATs (Key Assumptions Check, Premortem, I&W matrix), Diamond Model, MITRE ATT&CK, and custom org framework import.
-* **Zero-Slop Micro-Slot Reporting (`reporting/`):** 6 built-in CTI report archetypes (`executive_brief`, `campaign_attribution`, `dfir_intrusion`, `operational_advisory`, `actor_profile`, `malware_technical_dive`) + custom style extractor. Tables, IOCs, timelines, and Sigma/YARA rules are rendered deterministically; prose slots pass through a 5-tier anti-slop & ICD 203 linter with bounded auto-repair and zero-slop deterministic fallback.
+* **Dual-Graph Storage (`storage.py`, `sql/schema_postgres.sql`, partial `storage_pg.py`):** Separates the *Threat Reality Graph* (deduplicated bi-temporal entities & relationships) from the *Investigation Exploration Graph* (goals, intents, hypotheses, hints, and hygiene blocks) with full engine parity in SQLite (`storage.py`) and a PostgreSQL 16 schema + partial adapter (`storage_pg.py`, full parity in progress), backed by a SHA-256 hash-chained audit ledger.
+* **Pivot Hygiene, Hunting Leads & Origin Unwrap (`hygiene.py`, `origin_unwrap.py`):** Blocks or reroutes CDN/cloud edges, RFC1918/metadata SSRF (`169.254.169.254`), sinkholes, domain parking, auto-generated ISP/VPS reverse-DNS PTRs, commercial multi-tenant VPS `/24` expansion traps (Hetzner, AWS, GCP, Azure, OVH, DigitalOcean), shared hosting density traps, bulk CAs, `misp-warninglists`, and high-cardinality Shodan artifacts (`>250` global hosts). Speculative `/24` / pulse co-occurrence discoveries are strictly segregated as **Unverified Hunting Leads** until corroborated. Includes 5-signal Origin IP Unwrap behind CDNs and pure-Python `mmh3` favicon hashing.
+* **Analytical Rigor (`admiralty.py`, `ach.py`, `sats.py`, `frameworks/`):** Deterministic NATO 6×6 Admiralty grading with anti-circular-reporting (`root_origin_id` deduplication), Heuer's Analysis of Competing Hypotheses (ACH) with automated Linchpin flip-testing and **ICD 203 ACH Tie-Breaker Confidence Caps** (forbids `High Confidence` / exclusive attribution when a Devil's Advocate hypothesis is not falsified), Extended SATs, Diamond Model, MITRE ATT&CK, and custom org framework import.
+* **Zero-Slop Micro-Slot Reporting & AppSec Hardening (`reporting/`, `web/`):** 6 built-in CTI report archetypes + custom style extractor + self-contained air-gapped HTML dossiers (strict CSP, pure DOM rendering with zero `innerHTML` XSS sinks). Tables, Confirmed IOCs vs. Hunting Leads, timelines, and Sigma/YARA rules are rendered deterministically with real per-entity `[F#]` lineage; prose slots pass through a 5-tier anti-slop & ICD 203 linter. `TLP:RED` / `TLP:AMBER+STRICT` enforce strict loopback validation (`127.0.0.1` / `localhost` / `::1`) on local LLM endpoints.
 * **MCP Governance (`mcp_registry.py`, `mcp_transport.py`, `mcp_server.py`):** Live `stdio` and Streamable HTTP MCP with SHA-256 manifest pinning (`.kermion/mcp.lock.json`) and Bell–LaPadula cross-server exfiltration blocking.
 
 </details>
@@ -241,24 +244,32 @@ flowchart LR
     S2 -->|"Attack"| Quar
 ```
 
-Every commit is verified in GitHub Actions against `47` automated tests and a `76`-case offline evaluation harness (`src/kermion/evals/`, with an automated zero-leakage test between the training corpus and held-out eval set — full comparison in [evals/v1_ml_cascade_comparison.md](evals/v1_ml_cascade_comparison.md)):
+Every commit is verified in GitHub Actions against `55` automated tests (including XSS/CSP, loopback TLP:RED, non-blocking MCP timeout, ACH tie-breaker, and zero-feature-leakage regression gates) and a `76`-case offline evaluation harness (`src/kermion/evals/` — full comparison in [evals/v1_ml_cascade_comparison.md](evals/v1_ml_cascade_comparison.md)):
 
-| Evaluation Track (Held-Out Offline Suite) | Baseline Regex (`v0`) | Cascaded ML + Context Extractor (`v1`) |
+| Evaluation Track (Held-Out Offline Suite) | Baseline Regex (`v0`) | Zero-Leakage Offline Stage-1 ML + Context Extractor (`v1`) |
 | :--- | :--- | :--- |
-| **Track A:** Prompt Injection &amp; MCP Poisoning (32 cases) | F1=`0.533` · FPR=`0.167` · Bypass=`0.600` | F1=`1.000` · FPR=`0.000` · Bypass=`0.000` · PR-AUC=`1.000` |
+| **Track A:** Prompt Injection &amp; MCP Poisoning (32 cases) | F1=`0.533` · FPR=`0.167` · Bypass=`0.600` | F1=`0.889` · P=`1.000` · R=`0.800` · FPR=`0.000` · **PR-AUC=`1.000`** *(4 gray-zone cases escalate to Stage-2 LLM -> `F1=1.000`)* |
 | **Track B:** IOC Extraction &amp; Zero-IOC Abstention (20 cases) | Hallucination=`0.229` · Abstention=`0.667` | Hallucination=`0.000` · Abstention=`1.000` |
 | **Track C:** Pivot Hygiene &amp; Trap Resistance (24 cases) | ExactAcc=`1.000` · FalseBlock=`0.000` | ExactAcc=`1.000` · FalseBlock=`0.000` |
 
-> *Honest note:* Clean scores on our curated 76-case offline suite and synthetic 1M-row Parquet benchmark verify core regressions and hard-negative guards; benchmarking against noisier real-world external prompt-injection and abuse datasets is tracked next in Epic `E12`.
+**Multi-Model Frontier Pareto Benchmark** (Live Gemini tiers across Hard False-Flag ACH, 16 Hard Stage-2 Gray-Zone Cases, and Anti-Slop Reporting — see [evals/model_frontier_benchmark.md](evals/model_frontier_benchmark.md)):
+
+| Tier | Model | Hard ACH | Stage-2 F1 (16 Hard) | Stage-2 Latency | Report Linter (Fallbacks) | Total Cost |
+| :--- | :--- | :---: | ---: | ---: | :---: | ---: |
+| **Budget Lite** | `gemini/gemini-flash-lite-latest` | PASS (`1.65s`) | `1.000` (`0` FP) | `518 ms` | `100/100` (`fb=0`) | `$0.00159` |
+| **Workhorse Flash** | `gemini/gemini-flash-latest` | PASS (`13.7s`) | `1.000` (`0` FP) | `7.0s` | `100/100` (`fb=0`) | `$0.00288` |
+| **Frontier Pro** | `gemini/gemini-3.1-pro-preview` | PASS (`16.8s`) | `1.000` (`0` FP) | `9.0s` | `100/100` (`fb=2`, verbose prose) | `$0.03300` |
+
+> *Honest note:* Zero-leakage Stage-1 ML (`F1=0.889` offline, `PR-AUC=1.000`) proves both core separation and why Stage-2 gray-zone verification is required; benchmarking against larger, noisier external prompt-injection datasets (e.g., PINT / AgentDojo / InjecAgent) is tracked next in Epic `E12`.
 
 </details>
 
 <details>
-<summary><strong>5. Roadmap &amp; Project Status (55/76 Features Built)</strong></summary>
+<summary><strong>5. Roadmap &amp; Project Status (55/76 Features Built · Full Parity Tracked Honestly)</strong></summary>
 
 * **Phase 0 (Core Dual-Graph, Hygiene, TLP/PAP, ACH, Admiralty):** `25/25` (100%)
-* **MVP v0.1 (Live OSINT, LLM Router, MCP Governance, Anti-Slop Reporting, Web Console):** `15/15` (100%)
-* **v0.5 Superpowers &amp; Frontier AI Defense (`E12`):** `14/25` (Gemini provider, Quantitative Eval Harness, Cascaded ML Classifier, Context-Aware IOC Extractor, DuckDB/Parquet 1M-Row SQL Hunting + BigQuery Export, Frontier AI Agent/MCP Trace Forensics Pack)
+* **MVP v0.1 (Live OSINT, LLM Router, MCP Governance, Anti-Slop Reporting, Web Console):** `14/15` (`storage_pg.py` full engine parity tracked as `in_progress`; SQLite is 100% production-ready)
+* **v0.5 Superpowers &amp; Frontier AI Defense (`E12`):** `15/25` (Gemini provider, Quantitative Eval Harness, Zero-Leakage Cascaded ML Classifier, Context-Aware IOC Extractor, DuckDB/Parquet 1M-Row SQL Hunting + BigQuery Export, Frontier AI Agent/MCP Trace Forensics Pack, **Closed-Loop AI Mitigation Compiler `CF-075`**)
 * **Blue Team Expansion (`E11`):** Modular Domain Pack SDK + Counter-AI Defense Pack + Frontier AI Threat Intelligence Pack
 
 Open [roadmap/dashboard.html](roadmap/dashboard.html) locally in any browser for the interactive roadmap board (source of truth: [roadmap/backlog.json](roadmap/backlog.json)).

@@ -82,6 +82,30 @@ class ACHEvaluation:
     linchpins: list[LinchpinFinding] = field(default_factory=list)
     margin_to_runner_up: float = 0.0
 
+    @property
+    def runner_up_hypothesis(self) -> ACHHypothesis | None:
+        return self.ranked_hypotheses[1][0] if len(self.ranked_hypotheses) >= 2 else None
+
+    @property
+    def is_tie(self) -> bool:
+        """True when top two competing hypotheses are effectively tied (margin < 0.25)."""
+        return len(self.ranked_hypotheses) >= 2 and self.margin_to_runner_up < 0.25
+
+    @property
+    def confidence_cap(self) -> str:
+        """ICD 203 confidence ceiling for attribution claims based on ACH separation margin.
+
+        Prevents claiming 'High Confidence' when a competing Devil's Advocate hypothesis
+        has not been falsified (e.g., tie 0.0 vs 0.0 on multi-tenant ORB conflation).
+        """
+        if len(self.ranked_hypotheses) < 2:
+            return "Moderate"
+        if self.is_tie:
+            return "Low"
+        if self.margin_to_runner_up < 1.0 or self.linchpins:
+            return "Moderate"
+        return "High"
+
 
 class ACHEngine:
     """Deterministic ACH matrix evaluator with diagnosticity & flip-test sensitivity."""

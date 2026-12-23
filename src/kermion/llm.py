@@ -162,8 +162,17 @@ class LLMRouter:
         self._transport_override = transport_override
         self._cache: dict[str, LLMResponse] = {}
 
+    def _resolve_endpoint_url(self, model: str) -> str | None:
+        """Resolve concrete network endpoint for a model so PolicyEngine can enforce loopback under TLP:RED."""
+        low = model.strip().lower()
+        if low.startswith("ollama/"):
+            return self.config.ollama_base_url
+        if low.startswith(("vllm/", "local/", "llamacpp/")):
+            return os.getenv("KERMION_LOCAL_OPENAI_URL", "http://127.0.0.1:8000/v1")
+        return None
+
     def select_model_for_role(self, role: str, tlp: TLPLevel) -> tuple[str, bool]:
-        """Select tiered model & enforce TLP:RED / AMBER+STRICT local-only policy."""
+        """Select tiered model & enforce TLP:RED / AMBER+STRICT local-loopback-only policy."""
         role_map = {
             "planner": self.config.planner_model,
             "fast": self.config.fast_model,
@@ -171,12 +180,13 @@ class LLMRouter:
             "reporter": self.config.fast_model,
         }
         chosen = role_map.get(role, self.config.planner_model)
-        decision = self.policy.check_llm_route(tlp, chosen)
+        decision = self.policy.check_llm_route(tlp, chosen, endpoint_url=self._resolve_endpoint_url(chosen))
         if not decision.allowed:
-            # Auto-reroute to local model ONLY if local_fallback_model passes TLP check
-            local_check = self.policy.check_llm_route(tlp, self.config.local_fallback_model)
+            # Auto-reroute to local model ONLY if local_fallback_model AND its endpoint pass TLP loopback check
+            local_url = self._resolve_endpoint_url(self.config.local_fallback_model)
+            local_check = self.policy.check_llm_route(tlp, self.config.local_fallback_model, endpoint_url=local_url)
             if not local_check.allowed:
-                raise PermissionError(decision.reason)
+                raise PermissionError(local_check.reason)
             return self.config.local_fallback_model, True
         return chosen, False
 
@@ -191,7 +201,9 @@ class LLMRouter:
         temperature: float | None = None,
     ) -> LLMResponse:
         if model_override:
-            decision = self.policy.check_llm_route(tlp, model_override)
+            decision = self.policy.check_llm_route(
+                tlp, model_override, endpoint_url=self._resolve_endpoint_url(model_override)
+            )
             if not decision.allowed:
                 if auto_reroute_local:
                     model = self.config.local_fallback_model
@@ -204,8 +216,8 @@ class LLMRouter:
         else:
             model, rerouted = self.select_model_for_role(role, tlp)
 
-        # Final hard safety double-check
-        final_decision = self.policy.check_llm_route(tlp, model)
+        # Final hard safety double-check including concrete loopback endpoint validation
+        final_decision = self.policy.check_llm_route(tlp, model, endpoint_url=self._resolve_endpoint_url(model))
         if not final_decision.allowed:
             raise PermissionError(final_decision.reason)
 

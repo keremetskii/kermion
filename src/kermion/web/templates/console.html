@@ -149,10 +149,14 @@
 </div>
 
 <script>
-let TOKEN = localStorage.getItem("kermion_token") || "";
+let TOKEN = sessionStorage.getItem("kermion_token") || "";
 let CURRENT_INV = null;
 let CURRENT_DATA = null;
 if (TOKEN) document.getElementById("tokenInput").value = TOKEN;
+
+function clearNode(el) {
+  while (el.firstChild) el.removeChild(el.firstChild);
+}
 
 async function api(path, method="GET", body=null) {
   const opts = { method, headers: { "X-Kermion-Token": TOKEN } };
@@ -172,23 +176,43 @@ async function checkHealth() {
 
 async function connectConsole() {
   TOKEN = document.getElementById("tokenInput").value.trim();
-  localStorage.setItem("kermion_token", TOKEN);
+  sessionStorage.setItem("kermion_token", TOKEN);
   await loadInvestigations();
 }
 
 async function loadInvestigations() {
+  const box = document.getElementById("invList");
   try {
     const res = await api("/api/investigations");
-    const box = document.getElementById("invList");
-    if (!res.investigations.length) { box.innerHTML = "<div class='muted'>No investigations yet.</div>"; return; }
-    box.innerHTML = res.investigations.map(i => `
-      <div class="inv-card ${i.id === CURRENT_INV ? 'active' : ''}" onclick="selectCase('${i.id}')">
-        <div><b>${i.title}</b></div>
-        <div class="muted">${i.seed_type}:${i.seed_value} · TLP:${i.tlp_level} · ${i.status}</div>
-      </div>`).join("");
+    clearNode(box);
+    if (!res.investigations.length) {
+      const empty = document.createElement("div");
+      empty.className = "muted";
+      empty.textContent = "No investigations yet.";
+      box.appendChild(empty);
+      return;
+    }
+    res.investigations.forEach(i => {
+      const card = document.createElement("div");
+      card.className = "inv-card" + (i.id === CURRENT_INV ? " active" : "");
+      card.addEventListener("click", () => selectCase(i.id));
+
+      const titleRow = document.createElement("div");
+      const titleB = document.createElement("b");
+      titleB.textContent = String(i.title || "");
+      titleRow.appendChild(titleB);
+
+      const metaRow = document.createElement("div");
+      metaRow.className = "muted";
+      metaRow.textContent = `${i.seed_type}:${i.seed_value} · TLP:${i.tlp_level} · ${i.status}`;
+
+      card.appendChild(titleRow);
+      card.appendChild(metaRow);
+      box.appendChild(card);
+    });
     if (!CURRENT_INV && res.investigations.length) selectCase(res.investigations[0].id);
   } catch (e) {
-    document.getElementById("invList").textContent = "Error: " + e.message;
+    box.textContent = "Error: " + e.message;
   }
 }
 
@@ -207,7 +231,7 @@ async function createInvestigation() {
 
 async function selectCase(id) {
   CURRENT_INV = id;
-  CURRENT_DATA = await api(`/api/investigations/${id}/graph`);
+  CURRENT_DATA = await api(`/api/investigations/${encodeURIComponent(id)}/graph`);
   renderRealityGraph(CURRENT_DATA.reality_graph);
   renderExploration(CURRENT_DATA.exploration_graph);
   renderReceipts(CURRENT_DATA.receipts);
@@ -215,9 +239,21 @@ async function selectCase(id) {
 }
 
 function renderRealityGraph(g) {
+  const SVG_NS = "http://www.w3.org/2000/svg";
   const svg = document.getElementById("graphSvg");
+  clearNode(svg);
   const nodes = g.nodes || [];
   const edges = g.edges || [];
+  if (!nodes.length) {
+    const emptyTxt = document.createElementNS(SVG_NS, "text");
+    emptyTxt.setAttribute("x", "450");
+    emptyTxt.setAttribute("y", "260");
+    emptyTxt.setAttribute("text-anchor", "middle");
+    emptyTxt.setAttribute("fill", "#8b9bb4");
+    emptyTxt.textContent = "No entities in graph yet.";
+    svg.appendChild(emptyTxt);
+    return;
+  }
   const cx = 450, cy = 260, rad = 185;
   const pos = {};
   nodes.forEach((n, idx) => {
@@ -225,22 +261,60 @@ function renderRealityGraph(g) {
     pos[n.id] = { x: cx + Math.cos(ang) * rad, y: cy + Math.sin(ang) * rad };
   });
   const colorOf = n => n.hygiene_status === "block" ? "#f85149" : (n.hygiene_status === "reroute" ? "#d29922" : (n.type === "attack_pattern" || n.type === "telegram_bot" ? "#bc8cff" : "#3fb950"));
-  let html = "";
+
   edges.forEach(e => {
     const a = pos[e.source], b = pos[e.target];
     if (!a || !b) return;
-    html += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#3b4d6b" stroke-width="1.6" />`;
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("x1", String(a.x));
+    line.setAttribute("y1", String(a.y));
+    line.setAttribute("x2", String(b.x));
+    line.setAttribute("y2", String(b.y));
+    line.setAttribute("stroke", "#3b4d6b");
+    line.setAttribute("stroke-width", "1.6");
+    svg.appendChild(line);
   });
+
   nodes.forEach(n => {
     const p = pos[n.id];
-    const lbl = n.label.length > 26 ? n.label.slice(0, 24) + "…" : n.label;
-    html += `<g style="cursor:pointer" onclick='inspectNode(${JSON.stringify(n)})'>
-      <circle cx="${p.x}" cy="${p.y}" r="18" fill="${colorOf(n)}22" stroke="${colorOf(n)}" stroke-width="2" />
-      <text x="${p.x}" y="${p.y + 32}" text-anchor="middle" fill="#e6edf3" font-size="11">${lbl}</text>
-      <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="${colorOf(n)}" font-size="9" font-weight="700">${n.type.slice(0,5).toUpperCase()}</text>
-    </g>`;
+    const col = colorOf(n);
+    const rawLbl = String(n.label || "");
+    const lbl = rawLbl.length > 26 ? rawLbl.slice(0, 24) + "…" : rawLbl;
+
+    const grp = document.createElementNS(SVG_NS, "g");
+    grp.style.cursor = "pointer";
+    grp.addEventListener("click", () => inspectNode(n));
+
+    const circle = document.createElementNS(SVG_NS, "circle");
+    circle.setAttribute("cx", String(p.x));
+    circle.setAttribute("cy", String(p.y));
+    circle.setAttribute("r", "18");
+    circle.setAttribute("fill", col + "22");
+    circle.setAttribute("stroke", col);
+    circle.setAttribute("stroke-width", "2");
+    grp.appendChild(circle);
+
+    const txt = document.createElementNS(SVG_NS, "text");
+    txt.setAttribute("x", String(p.x));
+    txt.setAttribute("y", String(p.y + 32));
+    txt.setAttribute("text-anchor", "middle");
+    txt.setAttribute("fill", "#e6edf3");
+    txt.setAttribute("font-size", "11");
+    txt.textContent = lbl;
+    grp.appendChild(txt);
+
+    const badge = document.createElementNS(SVG_NS, "text");
+    badge.setAttribute("x", String(p.x));
+    badge.setAttribute("y", String(p.y + 4));
+    badge.setAttribute("text-anchor", "middle");
+    badge.setAttribute("fill", col);
+    badge.setAttribute("font-size", "9");
+    badge.setAttribute("font-weight", "700");
+    badge.textContent = String(n.type || "").slice(0, 5).toUpperCase();
+    grp.appendChild(badge);
+
+    svg.appendChild(grp);
   });
-  svg.innerHTML = html || `<text x="450" y="260" text-anchor="middle" fill="#8b9bb4">No entities in graph yet.</text>`;
 }
 
 function inspectNode(n) {
@@ -248,43 +322,93 @@ function inspectNode(n) {
 }
 
 function renderExploration(exp) {
-  document.getElementById("expNodes").innerHTML = (exp.nodes || []).map(n => `
-    <div class="node-row">
-      <b>[${n.type.toUpperCase()}]</b> ${n.title} <span class="muted">(${n.status} · hop ${n.hop_depth})</span>
-      <div class="muted">${JSON.stringify(n.content)}</div>
-    </div>`).join("");
+  const box = document.getElementById("expNodes");
+  clearNode(box);
+  (exp.nodes || []).forEach(n => {
+    const row = document.createElement("div");
+    row.className = "node-row";
+
+    const b = document.createElement("b");
+    b.textContent = `[${String(n.type || "").toUpperCase()}] `;
+    row.appendChild(b);
+    row.appendChild(document.createTextNode(String(n.title || "") + " "));
+
+    const meta = document.createElement("span");
+    meta.className = "muted";
+    meta.textContent = `(${n.status} · hop ${n.hop_depth})`;
+    row.appendChild(meta);
+
+    const contentDiv = document.createElement("div");
+    contentDiv.className = "muted";
+    contentDiv.textContent = JSON.stringify(n.content);
+    row.appendChild(contentDiv);
+
+    box.appendChild(row);
+  });
 }
 
 function renderReceipts(list) {
-  document.getElementById("receiptList").innerHTML = (list || []).map(r => `
-    <div class="node-row">
-      <b>${r.source_name}</b> <span class="pill">${r.reliability}</span> ${r.prompt_injection_hit ? '<span class="pill bad">INJECTION CAUGHT</span>' : ''}
-      <div class="muted">sha256: ${r.sha256.slice(0, 16)}…</div>
-    </div>`).join("") || "<div class='muted'>No receipts yet.</div>";
+  const box = document.getElementById("receiptList");
+  clearNode(box);
+  if (!list || !list.length) {
+    const empty = document.createElement("div");
+    empty.className = "muted";
+    empty.textContent = "No receipts yet.";
+    box.appendChild(empty);
+    return;
+  }
+  list.forEach(r => {
+    const row = document.createElement("div");
+    row.className = "node-row";
+
+    const src = document.createElement("b");
+    src.textContent = String(r.source_name || "") + " ";
+    row.appendChild(src);
+
+    const rel = document.createElement("span");
+    rel.className = "pill";
+    rel.textContent = String(r.reliability || "");
+    row.appendChild(rel);
+
+    if (r.prompt_injection_hit) {
+      row.appendChild(document.createTextNode(" "));
+      const inj = document.createElement("span");
+      inj.className = "pill bad";
+      inj.textContent = "INJECTION CAUGHT";
+      row.appendChild(inj);
+    }
+
+    const sha = document.createElement("div");
+    sha.className = "muted";
+    sha.textContent = `sha256: ${String(r.sha256 || "").slice(0, 16)}…`;
+    row.appendChild(sha);
+
+    box.appendChild(row);
+  });
 }
 
 async function sendHint() {
   if (!CURRENT_INV) return;
-  await api(`/api/investigations/${CURRENT_INV}/hint`, "POST", { hint: document.getElementById("hintInput").value });
+  await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/hint`, "POST", { hint: document.getElementById("hintInput").value });
   document.getElementById("hintInput").value = "";
   await selectCase(CURRENT_INV);
 }
 
 async function controlCase(action) {
   if (!CURRENT_INV) return;
-  await api(`/api/investigations/${CURRENT_INV}/${action}`, "POST");
+  await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/${encodeURIComponent(action)}`, "POST");
   await selectCase(CURRENT_INV);
 }
 
 async function distillWatchtower() {
   if (!CURRENT_INV) return;
-  const r = await api(`/api/investigations/${CURRENT_INV}/watchtower`, "POST");
+  const r = await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/watchtower`, "POST");
   document.getElementById("inspectorBox").textContent = "Watchtower IOFA Rule Created:\n" + JSON.stringify(r, null, 2);
 }
 
 async function compileReport() {
   if (!CURRENT_INV) return;
-  const r = await api(`/api/investigations/${CURRENT_INV}/report`, "POST", {
+  const r = await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/report`, "POST", {
     style_id: document.getElementById("styleSelect").value,
     framework_id: document.getElementById("fwSelect").value
   });
@@ -294,7 +418,7 @@ async function compileReport() {
 
 async function exportFmt(fmt) {
   if (!CURRENT_INV) return;
-  const r = await api(`/api/investigations/${CURRENT_INV}/export/${fmt}`);
+  const r = await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/export/${encodeURIComponent(fmt)}`);
   document.getElementById("reportOutput").textContent = typeof r.content === "string" ? r.content : JSON.stringify(r, null, 2);
 }
 
@@ -315,10 +439,14 @@ function switchTab(name, btn) {
 }
 
 checkHealth();
-// Auto-connect if launched with ?token=... from `kermion serve`
-const _urlTok = new URLSearchParams(window.location.search).get("token");
+// Auto-connect if launched with ?token=... from `kermion serve`, then immediately strip token from URL history!
+const _urlParams = new URLSearchParams(window.location.search);
+const _urlTok = _urlParams.get("token");
 if (_urlTok) {
   document.getElementById("tokenInput").value = _urlTok;
+  if (window.history && window.history.replaceState) {
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
   connectConsole();
 }
 </script>

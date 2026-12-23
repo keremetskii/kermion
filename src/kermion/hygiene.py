@@ -112,6 +112,66 @@ CDN_ASNS = {
     "AS16625": "Akamai",
 }
 
+# Multi-tenant commercial VPS / Cloud hosting ASNs where /24 subnet proximity
+# links completely unrelated customers and must NEVER be expanded as ORB clusters!
+COMMERCIAL_VPS_SHARED_ASNS: dict[str, str] = {
+    "AS24940": "Hetzner Online GmbH",
+    "AS14061": "DigitalOcean",
+    "AS16276": "OVH SAS",
+    "AS16509": "Amazon AWS",
+    "AS14618": "Amazon AWS",
+    "AS15169": "Google Cloud",
+    "AS396982": "Google Cloud",
+    "AS8075": "Microsoft Azure",
+    "AS20473": "Vultr / Constant",
+    "AS63949": "Akamai / Linode",
+    "AS51167": "Contabo GmbH",
+    "AS31898": "Oracle Cloud",
+    "AS12876": "Scaleway / Online S.A.S.",
+    "AS45102": "Alibaba Cloud",
+    "AS132203": "Tencent Cloud",
+    "AS24961": "myLoc managed IT",
+    "AS212238": "Datacamp / CDN77",
+    "AS9009": "M247 Europe",
+}
+
+_COMMERCIAL_VPS_ORG_MARKERS = (
+    "hetzner",
+    "digitalocean",
+    "ovh",
+    "amazon",
+    "aws",
+    "google cloud",
+    "google llc",
+    "microsoft",
+    "azure",
+    "vultr",
+    "choopa",
+    "linode",
+    "contabo",
+    "oracle",
+    "scaleway",
+    "alibaba",
+    "tencent",
+    "m247",
+    "datacamp",
+)
+
+
+def is_commercial_vps_asn(asn: str | None = None, org: str | None = None) -> bool:
+    """Return True if ASN or org belongs to a multi-tenant commercial VPS/cloud host."""
+    if asn:
+        norm = asn.strip().upper()
+        if not norm.startswith("AS") and norm.isdigit():
+            norm = f"AS{norm}"
+        if norm in COMMERCIAL_VPS_SHARED_ASNS or norm in CDN_ASNS:
+            return True
+    if org:
+        low_org = org.lower()
+        if any(marker in low_org for marker in _COMMERCIAL_VPS_ORG_MARKERS):
+            return True
+    return False
+
 SHARED_HOSTING_DOMAIN_THRESHOLD = 50
 
 # Auto-generated ISP / VPS reverse-DNS PTR hostnames (never actionable C2/phishing domains!)

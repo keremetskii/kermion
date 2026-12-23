@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections import deque
 import json
 import os
+import queue
 import subprocess
 import threading
 import time
@@ -90,9 +91,12 @@ class StdioMCPClient:
         self._req_id = 0
         self._stderr_ring: deque[str] = deque(maxlen=200)
         self._stderr_thread: threading.Thread | None = None
+        self._stdout_queue: queue.Queue[str | None] = queue.Queue()
+        self._stdout_thread: threading.Thread | None = None
 
     def connect(self) -> dict[str, Any]:
         env = build_sanitized_subprocess_env(self.server.env)
+        self._stdout_queue = queue.Queue()
         self._proc = subprocess.Popen(
             [self.server.command, *self.server.args],
             stdin=subprocess.PIPE,
@@ -106,6 +110,8 @@ class StdioMCPClient:
         )
         self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         self._stderr_thread.start()
+        self._stdout_thread = threading.Thread(target=self._drain_stdout, daemon=True)
+        self._stdout_thread.start()
 
         init_res = self._rpc(
             "initialize",
@@ -124,6 +130,15 @@ class StdioMCPClient:
         for line in self._proc.stderr:
             self._stderr_ring.append(line.rstrip())
 
+    def _drain_stdout(self) -> None:
+        if not self._proc or not self._proc.stdout:
+            return
+        try:
+            for line in self._proc.stdout:
+                self._stdout_queue.put(line)
+        finally:
+            self._stdout_queue.put(None)
+
     def _notify(self, method: str, params: dict[str, Any]) -> None:
         if not self._proc or not self._proc.stdin:
             raise RuntimeError("StdioMCPClient is not connected.")
@@ -141,9 +156,15 @@ class StdioMCPClient:
         self._proc.stdin.flush()
 
         deadline = time.monotonic() + self.server.timeout_seconds
-        while time.monotonic() < deadline:
-            line = self._proc.stdout.readline()
-            if not line:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"MCP RPC '{method}' timed out after {self.server.timeout_seconds}s.")
+            try:
+                line = self._stdout_queue.get(timeout=remaining)
+            except queue.Empty:
+                raise TimeoutError(f"MCP RPC '{method}' timed out after {self.server.timeout_seconds}s.") from None
+            if line is None:
                 stderr_tail = "\n".join(self._stderr_ring)
                 raise RuntimeError(f"MCP server '{self.server.id}' closed stdout unexpectedly. stderr:\n{stderr_tail}")
             line = line.strip()
@@ -157,7 +178,6 @@ class StdioMCPClient:
                 if "error" in frame:
                     raise RuntimeError(f"MCP RPC error ({method}): {frame['error']}")
                 return frame.get("result") or {}
-        raise TimeoutError(f"MCP RPC '{method}' timed out after {self.server.timeout_seconds}s.")
 
     def list_tools(self) -> list[MCPToolDescriptor]:
         res = self._rpc("tools/list", {})

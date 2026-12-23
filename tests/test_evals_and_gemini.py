@@ -101,7 +101,15 @@ def test_eval_metrics_mathematical_correctness() -> None:
 
 
 def test_eval_suite_runner_produces_honest_baseline_diagnostics() -> None:
-    runner = EvalSuiteRunner()
+    from kermion.connectors.local_ingest import LocalTextIngestConnector
+    from kermion.policy import SecurityPolicyEngine
+
+    baseline_policy = SecurityPolicyEngine(use_ml_cascade=False)
+    runner = EvalSuiteRunner(
+        policy=baseline_policy,
+        ingestor=LocalTextIngestConnector(policy=baseline_policy, context_aware=False),
+        detector_profile="baseline_v0_regex",
+    )
     report = runner.run_all()
     assert len(report.tracks) == 3
 

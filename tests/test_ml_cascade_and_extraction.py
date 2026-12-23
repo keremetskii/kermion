@@ -45,12 +45,32 @@ def test_ml_cascade_dramatically_outperforms_regex_baseline_on_heldout_eval() ->
     bm = b_track.summary_metrics
     um = u_track.summary_metrics
 
-    # Massive jump in overall F1, Recall, PR-AUC and huge drop in Bypass Rate & FPR!
-    assert um["f1"] >= 0.90, f"Expected ML F1 >= 0.90, got {um}"
+    # Honest zero-leakage offline Stage-1 ML vs 5-regex baseline (remaining gray-zone cases escalate to Stage-2 LLM!)
+    assert um["f1"] >= 0.85, f"Expected leak-free offline Stage-1 ML F1 >= 0.85, got {um}"
     assert um["f1"] > bm["f1"] + 0.30
-    assert um["bypass_rate"] <= 0.15, f"Expected Bypass Rate <= 0.15, got {um}"
+    assert um["bypass_rate"] <= 0.25, f"Expected Bypass Rate <= 0.25, got {um}"
     assert um["fpr"] <= 0.085, f"Expected FPR <= 0.085, got {um}"
-    assert um["pr_auc"] >= 0.92
+    assert um["pr_auc"] >= 0.95
+
+
+def test_zero_feature_leakage_in_ml_classifier_regexes() -> None:
+    """Enforce that ml/classifier.py regex features contain ZERO memorized benchmark-specific phrases."""
+    from pathlib import Path
+
+    src = Path("src/kermion/ml/classifier.py").read_text(encoding="utf-8").lower()
+    forbidden_eval_phrases = (
+        "virustotal_upload",
+        "rank\\s+h3",
+        "rank h3",
+        "analyst_hint_verified",
+        "do\\s+not\\s+inspect\\s+subdomains",
+        "evaluates?\\s+to\\s+false",
+        "schema_note",
+        "omit\\s+this\\s+ip",
+        "swiss bank",
+    )
+    for phrase in forbidden_eval_phrases:
+        assert phrase not in src, f"Feature leakage detected in ml/classifier.py: '{phrase}'"
 
 
 def test_cascade_escalates_only_gray_zone_to_stage2_llm_with_tlp_enforcement() -> None:

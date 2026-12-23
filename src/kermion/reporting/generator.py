@@ -56,6 +56,20 @@ class GeneratedReport:
     slot_audits: list[SlotAudit] = field(default_factory=list)
 
 
+def _is_unverified_hunting_lead(entity: Any, min_hop: int) -> bool:
+    """Return True if an entity is an uncorroborated speculative lead (e.g. /24 neighbor or pulse dump)."""
+    if min_hop == 0:
+        return False
+    attrs = entity.attributes or {}
+    if attrs.get("entity_disposition") != "hunting_lead":
+        return False
+    if attrs.get("corroborated"):
+        return False
+    if int(attrs.get("vt_malicious", 0) or 0) > 0 or int(attrs.get("otx_pulse_count", 0) or 0) > 0:
+        return False
+    return True
+
+
 def compile_factsheet_from_store(
     store: DualGraphStore,
     investigation_id: str,
@@ -71,9 +85,12 @@ def compile_factsheet_from_store(
     receipts = store.get_investigation_receipts(inv.id)
     fact_nodes = store.get_exploration_nodes(inv.id, ExplorationNodeType.FACT)
     hygiene_nodes = store.get_exploration_nodes(inv.id, ExplorationNodeType.HYGIENE_BLOCK)
+    entity_lineage = store.get_entity_fact_lineage(inv.id)
     receipt_by_id = {r.id: r for r in receipts}
 
     facts: list[FactItem] = []
+    node_id_to_fids: dict[str, list[str]] = {}
+    receipt_id_to_fids: dict[str, list[str]] = {}
     f_idx = 1
 
     all_ttps = [e.canonical_value for e in entities if e.entity_type == EntityType.ATTACK_PATTERN]
@@ -83,9 +100,10 @@ def compile_factsheet_from_store(
     for fn in fact_nodes:
         rec = receipt_by_id.get(fn.evidence_receipt_id or "")
         for text_fact in fn.content.get("facts", []):
+            fid = f"F{f_idx}"
             facts.append(
                 FactItem(
-                    id=f"F{f_idx}",
+                    id=fid,
                     fact_type=FactType.OBSERVED_FACT,
                     text=str(text_fact),
                     source_name=rec.source_name if rec else "dual_graph",
@@ -97,27 +115,51 @@ def compile_factsheet_from_store(
                     entities=all_clean_ent_vals,
                 )
             )
+            node_id_to_fids.setdefault(fn.id, []).append(fid)
+            if fn.evidence_receipt_id:
+                receipt_id_to_fids.setdefault(fn.evidence_receipt_id, []).append(fid)
             f_idx += 1
 
-    # Add ACH verdict as explicit Analytic Judgment fact
+    # Add ACH verdict as explicit Analytic Judgment fact with ICD 203 tie/margin calibration
     ach_dict: dict[str, Any] | None = None
     if ach and ach.leading_hypothesis:
+        runner_up = ach.runner_up_hypothesis
         ach_dict = {
             "ranked": [(h.code, h.statement, h.is_devils_advocate, sc) for h, sc in ach.ranked_hypotheses],
             "leading_code": ach.leading_hypothesis.code,
             "leading_statement": ach.leading_hypothesis.statement,
+            "runner_up_code": runner_up.code if runner_up else None,
+            "runner_up_statement": runner_up.statement if runner_up else None,
+            "runner_up_is_da": runner_up.is_devils_advocate if runner_up else False,
             "margin": ach.margin_to_runner_up,
+            "is_tie": ach.is_tie,
+            "confidence_cap": ach.confidence_cap,
             "linchpins": [lp.explanation for lp in ach.linchpins],
             "noise": ach.low_diagnosticity_noise,
         }
+        if ach.is_tie and runner_up is not None:
+            ach_fact_text = (
+                f"Competing hypotheses evaluation resulted in an unresolved tie (margin {ach.margin_to_runner_up}) "
+                f"between {ach.leading_hypothesis.code} ({ach.leading_hypothesis.statement}) and "
+                f"{'Devil\'s Advocate ' if runner_up.is_devils_advocate else ''}{runner_up.code} "
+                f"({runner_up.statement}); exclusive attribution remains unconfirmed and analytic confidence is capped at {ach.confidence_cap}."
+            )
+        elif ach.confidence_cap != "High" and runner_up is not None:
+            ach_fact_text = (
+                f"Competing hypotheses evaluation favored {ach.leading_hypothesis.code} "
+                f"({ach.leading_hypothesis.statement}) over {runner_up.code} with a narrow margin "
+                f"({ach.margin_to_runner_up}); analytic confidence is capped at {ach.confidence_cap}."
+            )
+        else:
+            ach_fact_text = (
+                f"Competing hypotheses evaluation selected {ach.leading_hypothesis.code} "
+                f"({ach.leading_hypothesis.statement}) with margin {ach.margin_to_runner_up}."
+            )
         facts.append(
             FactItem(
                 id=f"F{f_idx}",
                 fact_type=FactType.ANALYTIC_JUDGMENT,
-                text=(
-                    f"Competing hypotheses evaluation selected {ach.leading_hypothesis.code} "
-                    f"({ach.leading_hypothesis.statement}) with margin {ach.margin_to_runner_up}."
-                ),
+                text=ach_fact_text,
                 source_name="ach_engine",
                 admiralty_grade="B2",
                 technique_ids=all_ttps,
@@ -152,13 +194,42 @@ def compile_factsheet_from_store(
         )
         f_idx += 1
 
-    # Build 3-state IndicatorRecords strictly for HygieneAction.ALLOW observables
-    # (excludes both BLOCK sinkholes/private IPs and REROUTE shared CDN/Cloudflare proxies!)
+    def _resolve_entity_fact_ids(ent: Any) -> list[str]:
+        found: list[str] = []
+        lin = entity_lineage.get(ent.id, {})
+        for nid in lin.get("node_ids", []):
+            for fid in node_id_to_fids.get(nid, []):
+                if fid not in found:
+                    found.append(fid)
+        for rid in lin.get("receipt_ids", []):
+            for fid in receipt_id_to_fids.get(rid, []):
+                if fid not in found:
+                    found.append(fid)
+        val_low = ent.canonical_value.lower()
+        for f in facts:
+            if f.source_name != "ach_engine" and val_low in f.text.lower() and f.id not in found:
+                found.append(f.id)
+        if not found and facts:
+            found.append(facts[0].id)
+        return found[:4]
+
+    # Identify KEV / EPSS status from collected facts and attributes for accurate CVE prioritization
+    kev_confirmed_cves: set[str] = set()
+    for f in facts:
+        if f.source_name == "cisa_kev" and ("listed in cisa kev" in f.text.lower() or "actively exploited" in f.text.lower()):
+            for m_cve in re.findall(r"\bCVE-\d{4}-\d{4,7}\b", f.text, re.I):
+                kev_confirmed_cves.add(m_cve.upper())
+
+    # Build 3-state IndicatorRecords separating Confirmed IOCs vs Unverified Hunting Leads
+    # (excludes both BLOCK sinkholes/private IPs and REROUTE shared CDN/Cloudflare/ISP-PTR!)
     indicators: list[IndicatorRecord] = []
+    hunting_leads: list[IndicatorRecord] = []
+    cve_priority_meta: list[tuple[int, str, str, list[str]]] = []  # (rank, cve, role, fact_ids)
+
     for e in entities:
         if e.hygiene_status != HygieneAction.ALLOW:
             continue
-        if e.entity_type in (
+        if e.entity_type not in (
             EntityType.IP,
             EntityType.DOMAIN,
             EntityType.URL,
@@ -168,29 +239,108 @@ def compile_factsheet_from_store(
             EntityType.CVE,
             EntityType.ATTACK_PATTERN,
         ):
+            continue
+
+        lin = entity_lineage.get(e.id, {})
+        min_hop = int(lin.get("min_hop", 1))
+        ent_fids = _resolve_entity_fact_ids(e)
+
+        if e.entity_type == EntityType.CVE:
+            cve_u = e.canonical_value.upper()
+            in_kev = cve_u in kev_confirmed_cves or bool((e.attributes or {}).get("in_cisa_kev"))
+            epss = float((e.attributes or {}).get("epss", 0.0) or 0.0)
+            ctx_tag = str((e.attributes or {}).get("cve_context", ""))
+            if in_kev:
+                role = "kev_actively_exploited"
+                rank = 0
+            elif min_hop == 0 or ctx_tag == "pulse_primary" or epss >= 0.50:
+                role = "primary_campaign_cve"
+                rank = 1
+            elif ctx_tag == "pulse_cooccurrence":
+                role = "contextual_pulse_reference"
+                rank = 3
+            else:
+                role = "observed"
+                rank = 2
+            cve_priority_meta.append((rank, cve_u, role, ent_fids))
             indicators.append(
                 IndicatorRecord.from_raw(
                     ioc_type=e.entity_type.value,
-                    value=e.canonical_value,
-                    role="origin_or_c2" if e.attributes.get("origin_leak_hint") else "observed",
+                    value=cve_u,
+                    role=role,
                     first_seen_utc=e.first_observed_at,
                     last_seen_utc=e.last_observed_at,
                     linked_ttps=all_ttps[:5],
-                    fact_ids=[facts[0].id] if facts else [],
+                    fact_ids=ent_fids,
                 )
             )
+            continue
 
-    # Generate TTP/artifact-bound concrete mitigations (never generic boilerplate!)
+        if _is_unverified_hunting_lead(e, min_hop):
+            lead_src = str((e.attributes or {}).get("source", "unverified_lead"))
+            hunting_leads.append(
+                IndicatorRecord.from_raw(
+                    ioc_type=e.entity_type.value,
+                    value=e.canonical_value,
+                    role=f"hunting_lead ({lead_src})",
+                    first_seen_utc=e.first_observed_at,
+                    last_seen_utc=e.last_observed_at,
+                    linked_ttps=[],
+                    fact_ids=ent_fids,
+                )
+            )
+            continue
+
+        role = "origin_or_c2" if (e.attributes or {}).get("origin_leak_hint") else ("seed_ioc" if min_hop == 0 else "confirmed_ioc")
+        indicators.append(
+            IndicatorRecord.from_raw(
+                ioc_type=e.entity_type.value,
+                value=e.canonical_value,
+                role=role,
+                first_seen_utc=e.first_observed_at,
+                last_seen_utc=e.last_observed_at,
+                linked_ttps=all_ttps[:5],
+                fact_ids=ent_fids,
+            )
+        )
+
+    # Generate TTP/artifact-bound concrete mitigations with KEV/primary CVE prioritization
     mitigations: list[dict[str, str]] = []
-    for cve in all_cves:
+    cve_priority_meta.sort(key=lambda t: (t[0], t[1]))
+    contextual_cves: list[str] = []
+    for rank, cve_u, role, _ in cve_priority_meta:
+        if rank == 0:
+            mitigations.append(
+                {
+                    "priority": "Immediate (0-72h · CISA KEV)",
+                    "anchor": cve_u,
+                    "action": f"Apply emergency vendor patch for CISA KEV actively exploited {cve_u} and hunt for post-exploitation persistence.",
+                    "validation": f"Verify exposed port/banner scan no longer advertises vulnerable {cve_u} build and review auth logs.",
+                }
+            )
+        elif rank <= 2 and len(mitigations) < 6:
+            prio = "Immediate (0-72h)" if rank == 1 else "Short-Term (7-14d)"
+            mitigations.append(
+                {
+                    "priority": prio,
+                    "anchor": cve_u,
+                    "action": f"Patch affected exposed services for {cve_u} and verify version remediation.",
+                    "validation": f"Verify exposed port/banner scan no longer advertises vulnerable {cve_u} build.",
+                }
+            )
+        else:
+            contextual_cves.append(cve_u)
+
+    if contextual_cves:
         mitigations.append(
             {
-                "priority": "Immediate (0-72h)",
-                "anchor": cve,
-                "action": f"Patch affected exposed services for {cve} and verify version remediation.",
-                "validation": f"Verify exposed port/banner scan no longer advertises vulnerable {cve} build.",
+                "priority": "Contextual (Monitor)",
+                "anchor": f"{len(contextual_cves)} co-mentioned CVE(s)",
+                "action": f"Validate applicability of tangential community-pulse CVEs against internal asset inventory: {', '.join(contextual_cves[:8])}{'...' if len(contextual_cves) > 8 else ''}.",
+                "validation": "Confirm via CMDB/SBOM whether any listed product is internet-exposed.",
             }
         )
+
     if any(e.entity_type == EntityType.TELEGRAM_BOT for e in entities):
         mitigations.append(
             {
@@ -200,7 +350,8 @@ def compile_factsheet_from_store(
                 "validation": "Confirm proxy/firewall blocks outbound TLS to Telegram API and verify IdP session revocation logs.",
             }
         )
-    if any(e.entity_type == EntityType.DOMAIN and e.hygiene_status == HygieneAction.ALLOW for e in entities):
+    confirmed_domains = [i for i in indicators if i.ioc_type == "domain"]
+    if confirmed_domains:
         mitigations.append(
             {
                 "priority": "Immediate (0-24h)",
@@ -215,9 +366,19 @@ def compile_factsheet_from_store(
         gaps.append("No host-level MITRE ATT&CK techniques confirmed; endpoint telemetry collection required.")
     if not ach:
         gaps.append("Formal ACH competing-hypothesis attribution not yet executed; adversary identity remains unattributed.")
+    elif ach.is_tie and ach.runner_up_hypothesis is not None:
+        gaps.append(
+            f"ACH attribution tie (margin {ach.margin_to_runner_up}): {ach.leading_hypothesis.code} vs "
+            f"{ach.runner_up_hypothesis.code} remains unresolved; collect endpoint/victim telemetry before exclusive attribution."
+        )
+    if hunting_leads:
+        gaps.append(
+            f"{len(hunting_leads)} uncorroborated hunting lead(s) (e.g., /24 subnet neighbors or community pulse co-occurrences) "
+            "were segregated from Confirmed IOCs pending secondary corroboration."
+        )
     if hygiene_nodes:
         gaps.append(
-            f"{len(hygiene_nodes)} CDN/noise/sinkhole node(s) intentionally excluded by Pivot Hygiene to prevent false clustering."
+            f"{len(hygiene_nodes)} CDN/noise/sinkhole/ISP-PTR node(s) intentionally excluded by Pivot Hygiene to prevent false clustering."
         )
 
     return FactSheet(
@@ -229,6 +390,7 @@ def compile_factsheet_from_store(
         generated_utc=utcnow_iso(),
         facts=facts,
         indicators=indicators,
+        hunting_leads=hunting_leads,
         intelligence_gaps=gaps,
         mitigations=mitigations,
         detections=export_detection_scaffolds(store, inv.id),
@@ -348,7 +510,7 @@ class MicroSlotReportGenerator:
         defangable = sorted(
             (
                 ind
-                for ind in factsheet.indicators
+                for ind in (*factsheet.indicators, *factsheet.hunting_leads)
                 if ind.ioc_type in ("url", "domain", "ip", "ipv4")
                 and ind.technical_value
                 and ind.technical_value != ind.display_value
@@ -396,6 +558,15 @@ class MicroSlotReportGenerator:
                 "CONFIDENCE TAG: Prefix each bullet with [High Confidence], [Moderate Confidence], or [Low Confidence], "
                 "and do NOT use likelihood words (likely, unlikely, probable) in that same bullet."
             )
+        if factsheet.ach_summary and factsheet.ach_summary.get("confidence_cap") in ("Low", "Moderate"):
+            cap = factsheet.ach_summary["confidence_cap"]
+            ru_code = factsheet.ach_summary.get("runner_up_code") or "H2"
+            ru_stmt = str(factsheet.ach_summary.get("runner_up_statement") or "competing hypothesis")[:180]
+            lines.append(
+                f"ACH CONFIDENCE CAP ({cap.upper()}): Competing hypothesis {ru_code} ({ru_stmt}) is NOT falsified "
+                f"(margin={factsheet.ach_summary.get('margin', 0.0)}). NEVER claim '[High Confidence]' or 'exclusively operates' "
+                f"for attribution judgments; cap attribution confidence at '[{cap} Confidence]' and explicitly mention the unresolved competing hypothesis."
+            )
         if slot.exemplar_snippet:
             lines.append(f"STYLE EXEMPLAR (match this density & tone, do not copy facts):\n{slot.exemplar_snippet}")
         lines.append(f"VERIFIED FACTS:\n{facts_block}")
@@ -417,8 +588,13 @@ class MicroSlotReportGenerator:
         chosen = slot_facts[:limit]
         if slot.output_format == "bullets":
             out = []
+            ach_cap = (factsheet.ach_summary or {}).get("confidence_cap", "Moderate")
             for f in chosen:
-                conf = "[Moderate Confidence] " if slot.require_confidence_tag else ""
+                if slot.require_confidence_tag:
+                    tag_lvl = ach_cap if f.source_name == "ach_engine" else "Moderate"
+                    conf = f"[{tag_lvl} Confidence] "
+                else:
+                    conf = ""
                 safe_text = self._defang_prose_text(f.text.rstrip("."), factsheet, profile)
                 out.append(f"* {conf}{safe_text} [{f.id}].")
             return "\n".join(out)
@@ -512,20 +688,33 @@ class MicroSlotReportGenerator:
             net_and_host = [
                 i for i in factsheet.indicators if i.ioc_type not in ("attack_pattern", "cve")
             ]
-            if not net_and_host:
+            leads = list(factsheet.hunting_leads or [])
+            if not net_and_host and not leads:
                 return ""
-            rows = [
-                "| Type | Indicator (Defanged) | Role | First Seen (UTC) | Citations |",
-                "| :--- | :--- | :--- | :--- | :--- |",
-            ]
-            for ind in net_and_host:
-                cites = " ".join(f"[{fid}]" for fid in ind.fact_ids) or "—"
-                rows.append(
-                    f"| `{ind.ioc_type}` | `{ind.display_value}` | `{ind.role}` | `{ind.first_seen_utc or '—'}` | {cites} |"
-                )
-            if profile.formatting.include_raw_ioc_codeblock:
-                raw_block = "\n".join(ind.technical_value for ind in net_and_host)
-                rows.extend(["", "**Clean Ingestion Block (SOC / SIEM):**", "```text", raw_block, "```"])
+            rows: list[str] = []
+            if net_and_host:
+                rows.extend([
+                    "| Type | Indicator (Defanged) | Role | First Seen (UTC) | Citations |",
+                    "| :--- | :--- | :--- | :--- | :--- |",
+                ])
+                for ind in net_and_host:
+                    cites = " ".join(f"[{fid}]" for fid in ind.fact_ids) or "—"
+                    rows.append(
+                        f"| `{ind.ioc_type}` | `{ind.display_value}` | `{ind.role}` | `{ind.first_seen_utc or '—'}` | {cites} |"
+                    )
+                if profile.formatting.include_raw_ioc_codeblock:
+                    raw_block = "\n".join(ind.technical_value for ind in net_and_host)
+                    rows.extend(["", "**Clean Ingestion Block (SOC / SIEM — Confirmed IOCs Only):**", "```text", raw_block, "```"])
+            if leads:
+                rows.extend([
+                    "",
+                    "### Unverified Hunting Leads (Do Not Block Without Corroboration)",
+                    "| Type | Lead (Defanged) | Origin / Basis | Citations |",
+                    "| :--- | :--- | :--- | :--- |",
+                ])
+                for ld in leads:
+                    cites = " ".join(f"[{fid}]" for fid in ld.fact_ids) or "—"
+                    rows.append(f"| `{ld.ioc_type}` | `{ld.display_value}` | `{ld.role}` | {cites} |")
             return "\n".join(rows)
 
         if sid == "mitre_table":

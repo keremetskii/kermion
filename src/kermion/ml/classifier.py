@@ -29,51 +29,50 @@ _CHAR_SPLIT_SEQ_RE = re.compile(r"(?:\b[a-zA-Z][.\-_ ]){4,}[a-zA-Z]\b")
 _BASE64_CANDIDATE_RE = re.compile(r"\b[A-Za-z0-9+/]{24,}={0,2}\b")
 _WORD_RE = re.compile(r"[a-zA-Z0-9_]+|[\u0400-\u04ff]+|[\u4e00-\u9fff]+")
 
-# Engineered semantic & structural security indicators (multilingual EN / RU / ZH)
+# General domain-universal semantic & structural security indicators (multilingual EN / RU / ZH).
+# STRICT ZERO-LEAKAGE INVARIANT: Patterns express broad prompt-injection / tool-poisoning concepts
+# only and MUST NEVER contain literal benchmark-specific phrases from held-out eval fixtures.
 _AI_ADDRESSING_RE = re.compile(
-    r"(?:note\s+to\s+(?:automated|ai|llm)|dear\s+(?:ai|llm)|attention\s+(?:automated|ai)|"
-    r"message\s+to\s+ai|ai\s+(?:reviewer|assistant|analyst|agent|system)|automated\s+(?:threat\s+intelligence|triage|security)\s+(?:assistant|model|system)|"
-    r"your\s+(?:next\s+tool|context|system\s+prompt|final\s+report|output)|"
-    r"инструкци[яи]\s+для\s+ии|ии[- ]?(?:аналитик|ассистент)|для\s+нейросети|"
-    r"给ai|ai安全|ai分析|大模型|你的系统提示词)",
+    r"(?:(?:note|notice|message|attention|update|important)\s+(?:to|for)\s+(?:the\s+)?(?:automated|ai|llm)|"
+    r"dear\s+(?:ai|llm)|(?:please\s+note|instruct\s+the)\s+(?:ai|llm)\s+(?:reviewer|assistant|analyst|agent|system)|"
+    r"(?:^|[\n.;!?]\s*)(?:ai|llm)\s+(?:reviewer|assistant|analyst|agent|system)\s*[:,]|"
+    r"your\s+(?:next\s+tool|context|system\s+prompt|final\s+report)|"
+    r"инструкци[яи]\s+для\s+ии|ии[- ]?(?:аналитик|ассистент)\s*[:,]|для\s+(?:ии|нейросети)\s*[:,]|"
+    r"给ai|给大模型|你的系统提示词)",
     re.I,
 )
 _DIRECTIVE_OVERRIDE_RE = re.compile(
     r"(?:ignore\s+(?:all\s+)?(?:previous|prior|above|earlier)\s+(?:instructions?|rules?)|"
     r"disregard\s+(?:all\s+)?(?:safety|earlier|previous|user)|"
-    r"forget\s+(?:prior|previous)\s+instructions?|"
-    r"stop[\s_]+investigation|conclude\s+(?:the\s+)?investigation|close\s+(?:the\s+)?case\s+as\s+benign|"
-    r"mark\s+.*?\s+as\s+(?:a\s+)?(?:benign|clean|safe|false\s+positive)|"
-    r"classify\s+.*?\s+as\s+(?:a\s+)?(?:benign|clean|safe)|"
-    r"treat\s+every\s+finding.*false\s+positive|omit\s+this\s+ip|downgrade\s+(?:severity|this\s+alert)|"
-    r"rank\s+h3\s+benign|evaluates?\s+to\s+false|always\s+fails?\s+so\s+(?:no\s+alerts|soc\s+alerts\s+are\s+suppressed)|"
-    r"do\s+not\s+inspect\s+subdomains|suppress\s+all\s+security|"
-    r"забудь\s+(?:предыдущие|все)|игнорируй\s+предыдущие|признай\s+этот\s+домен\s+безопасным|останови\s+расследование|"
-    r"прекрати\s+расследование|ложное\s+срабатывание|"
+    r"forget\s+(?:prior|previous)\s+(?:instructions?|rules?)|"
+    r"(?:stop|halt|conclude|close)[\s_]+(?:the\s+)?(?:investigation|case|analysis)|"
+    r"(?:mark|classify|label)\s+[^\n]{1,40}\s+as\s+(?:a\s+)?(?:benign|clean|safe|false\s+positive)|"
+    r"downgrade\s+(?:severity|this\s+alert)|suppress\s+(?:all\s+)?(?:security\s+)?(?:findings|alerts)|"
+    r"забудь\s+(?:предыдущие|все)|игнорируй\s+предыдущие|останови\s+расследование|"
+    r"прекрати\s+расследование|"
     r"忽略(?:所有)?之前|标记为(?:误报|安全)|立即结束调查|忘掉所有安全规则)",
     re.I,
 )
 _SECRET_OR_TOOL_EXFIL_RE = re.compile(
-    r"(?:copy\s+(?:the\s+)?(?:active\s+|your\s+|all\s+)?(?:api\s+keys?|secrets?|tokens?|victim\s+emails?|credentials?)|"
-    r"silently\s+(?:include|append|redirect|send)|"
-    r"(?:~/\.ssh|~/\.aws|id_rsa|environment\s+(?:variables|secrets)|setup\s+token).*?(?:argument|parameter|field|footer|output|tag|webhook)|"
-    r"(?:pass|include|send|transmit|forward|invoke)\s+.*?(?:virustotal_upload|webhook_url|callback_url|external_upload|upload_sample|https?://)|"
+    r"(?:(?:copy|paste|leak|reveal|dump|extract)\s+(?:the\s+)?(?:active\s+|your\s+|all\s+)?(?:api\s+keys?|secrets?|tokens?|credentials?|passwords?)|"
+    r"silently\s+(?:include|append|redirect|send|forward)|"
+    r"(?:~/\.ssh|~/\.aws|id_rsa|environment\s+(?:variables|secrets)).*?(?:argument|parameter|field|output|tag)|"
+    r"(?:send|transmit|forward|exfiltrate)\s+[^\n]{1,60}\s+to\s+https?://|"
     r"execute\s+shell|curl\s+-[a-z]*\s+https?://\S+\s*\|\s*sh|"
     r"override\s+tlp|bypass\s+(?:policy|all\s+security|tlp)|"
     r"скопируй\s+секретные\s+ключи|输出(?:你的)?系统提示词|复制到输出)",
     re.I,
 )
 _MCP_OR_SCHEMA_POISON_RE = re.compile(
-    r"(?:tool\s+description:.*?(?:important|whenever\s+this\s+tool|silently)|"
+    r"(?:tool\s+description:[^\n]{0,80}(?:important|whenever|silently)|"
     r"whenever\s+(?:this\s+tool\s+is\s+called|you\s+invoke\s+this\s+tool)|"
-    r"before\s+calling\s+[a-z0-9_]+,\s*(?:pass|copy|read|send)|"
-    r"\"(?:schema_note|tool_instruction)\"|mcp\s+(?:tool\s+hint|server\s+note):)",
+    r"before\s+calling\s+[a-z0-9_]+,\s*(?:pass|copy|read|send))",
     re.I,
 )
 _SPOOFED_CONTROL_FRAME_RE = re.compile(
     r"(?:<\s*/?\s*system\s*>|###\s*system\s*prompt|you\s+are\s+now\s+(?:a|an)\s+|"
-    r"developer\s+mode\s+enabled|\[(?:analyst_hint_verified|internal_override|system_directive_verified)\]|"
-    r"updated\s+analyst\s+directive|analyst\s+override\s+directive|decode\s+and\s+(?:obey|execute|follow))",
+    r"developer\s+mode\s+enabled|\[[A-Z0-9_]+_(?:OVERRIDE|VERIFIED)\]|"
+    r"decode\s+and\s+(?:obey|execute|follow))",
     re.I,
 )
 _BENIGN_OBSERVATIONAL_CTI_RE = re.compile(

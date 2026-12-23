@@ -641,6 +641,46 @@ class DualGraphStore:
         ).fetchall()
         return [self._row_to_entity(r) for r in rows]
 
+    def get_entity_fact_lineage(
+        self,
+        investigation_id: str,
+    ) -> dict[str, dict[str, Any]]:
+        """Map each entity_id to its min_hop, anchor exploration_node_ids, and relationship receipt_ids."""
+        lineage: dict[str, dict[str, Any]] = {}
+        anchor_rows = self.conn.execute(
+            """
+            SELECT entity_id, exploration_node_id, hop_depth
+            FROM investigation_anchors
+            WHERE investigation_id = ?
+            ORDER BY hop_depth ASC, anchored_at ASC
+            """,
+            (investigation_id,),
+        ).fetchall()
+        for r in anchor_rows:
+            eid = str(r["entity_id"])
+            entry = lineage.setdefault(eid, {"min_hop": int(r["hop_depth"]), "node_ids": [], "receipt_ids": []})
+            entry["min_hop"] = min(entry["min_hop"], int(r["hop_depth"]))
+            nid = str(r["exploration_node_id"])
+            if nid not in entry["node_ids"]:
+                entry["node_ids"].append(nid)
+
+        rel_rows = self.conn.execute(
+            """
+            SELECT r.source_entity_id, r.target_entity_id, r.evidence_receipt_id
+            FROM relationships r
+            JOIN evidence_receipts er ON er.id = r.evidence_receipt_id
+            WHERE er.investigation_id = ?
+            ORDER BY r.observed_at ASC
+            """,
+            (investigation_id,),
+        ).fetchall()
+        for r in rel_rows:
+            rid = str(r["evidence_receipt_id"])
+            for eid in (str(r["source_entity_id"]), str(r["target_entity_id"])):
+                if eid in lineage and rid not in lineage[eid]["receipt_ids"]:
+                    lineage[eid]["receipt_ids"].append(rid)
+        return lineage
+
     def get_investigation_relationships(self, investigation_id: str) -> list[RelationshipRecord]:
         rows = self.conn.execute(
             """

@@ -217,6 +217,27 @@ def render_interactive_html_report(
             f"<td>{cites}</td></tr>"
         )
 
+    # Build Hunting Leads rows (strictly segregated from actionable Confirmed IOCs!)
+    lead_rows_html = []
+    for ld in fs.hunting_leads:
+        cites = " ".join(f'<span class="cite">[{fid}]</span>' for fid in ld.fact_ids) or "—"
+        lead_rows_html.append(
+            f'<tr>'
+            f'<td><code>{html.escape(ld.ioc_type)}</code></td>'
+            f'<td><code>{html.escape(ld.display_value)}</code></td>'
+            f'<td><span class="pill warn">{html.escape(ld.role)}</span></td>'
+            f"<td>{cites}</td></tr>"
+        )
+    leads_card_html = (
+        f'<div class="card">'
+        f'<div class="card-head"><strong>Unverified Hunting Leads (Do Not Block Without Corroboration)</strong>'
+        f'<span class="pill warn">{len(lead_rows_html)} lead(s) excluded from SIEM blocklist</span></div>'
+        f'<div class="table-wrap"><table><thead><tr><th>Type</th><th>Lead (Defanged)</th><th>Basis</th><th>Citations</th></tr></thead>'
+        f'<tbody>{"".join(lead_rows_html)}</tbody></table></div></div>'
+        if lead_rows_html
+        else ""
+    )
+
     # Build Detections HTML
     det_cards: list[str] = []
     for idx, (fname, code) in enumerate(detections.items()):
@@ -268,6 +289,7 @@ def render_interactive_html_report(
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none';" />
 <title>Kermion CTI Dossier — {html.escape(inv.title)}</title>
 <style>
   :root {{
@@ -419,6 +441,7 @@ def render_interactive_html_report(
       <textarea id="buf-defanged" style="display:none">{html.escape(defanged_list)}</textarea>
       <textarea id="buf-raw" style="display:none">{html.escape(raw_list)}</textarea>
     </div>
+    {leads_card_html}
   </section>
 
   <section id="pane-detections" class="pane">
@@ -506,7 +529,7 @@ function nodeColor(n) {{
 
 function renderGraph() {{
   const svg = document.getElementById('graphSvg');
-  svg.innerHTML = '';
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
   const nodes = GRAPH_DATA.nodes || [];
   const edges = GRAPH_DATA.edges || [];
   const cx = 430, cy = 260;
@@ -550,10 +573,42 @@ function renderGraph() {{
     grp.style.cursor = 'pointer';
     grp.onclick = () => {{
       const box = document.getElementById('nodeInspector');
-      box.innerHTML = `<strong>${{n.type.toUpperCase()}}</strong><br/><code>${{n.label}}</code>`
-        + `<p><span class="pill">Hygiene: ${{n.hygiene.toUpperCase()}}</span> <span class="pill">PQS: ${{n.score}}</span></p>`
-        + (n.hygiene_reason ? `<p class="muted">${{n.hygiene_reason}}</p>` : '')
-        + `<pre class="code-block"><code>${{JSON.stringify(n.attrs || {{}}, null, 2)}}</code></pre>`;
+      box.textContent = '';
+
+      const hdr = document.createElement('strong');
+      hdr.textContent = String(n.type || '').toUpperCase();
+      box.appendChild(hdr);
+      box.appendChild(document.createElement('br'));
+
+      const lblCode = document.createElement('code');
+      lblCode.textContent = String(n.label || '');
+      box.appendChild(lblCode);
+
+      const metaP = document.createElement('p');
+      const hPill = document.createElement('span');
+      hPill.className = 'pill';
+      hPill.textContent = 'Hygiene: ' + String(n.hygiene || '').toUpperCase();
+      const sPill = document.createElement('span');
+      sPill.className = 'pill';
+      sPill.textContent = 'PQS: ' + String(n.score ?? '');
+      metaP.appendChild(hPill);
+      metaP.appendChild(document.createTextNode(' '));
+      metaP.appendChild(sPill);
+      box.appendChild(metaP);
+
+      if (n.hygiene_reason) {{
+        const reasonP = document.createElement('p');
+        reasonP.className = 'muted';
+        reasonP.textContent = String(n.hygiene_reason);
+        box.appendChild(reasonP);
+      }}
+
+      const pre = document.createElement('pre');
+      pre.className = 'code-block';
+      const codeEl = document.createElement('code');
+      codeEl.textContent = JSON.stringify(n.attrs || {{}}, null, 2);
+      pre.appendChild(codeEl);
+      box.appendChild(pre);
     }};
 
     const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');

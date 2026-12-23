@@ -715,5 +715,50 @@ def hunt_ai_cmd(
             temp_dir.cleanup()
 
 
+@main.command("compile-mitigations")
+@click.option("--incident", required=True, help="Incident or evasion campaign name (e.g. 'mcp_schema_smuggling_01').")
+@click.option(
+    "--attack-file",
+    type=click.Path(exists=True),
+    required=True,
+    help="Text file with one confirmed adversarial prompt/evasion payload per line (or JSON list of strings).",
+)
+@click.option("--benign-file", type=click.Path(exists=True), default=None, help="Optional benign hard-negative file.")
+@click.option("--block-tool", "blocked_tools", multiple=True, help="Optional MCP tool name(s) to block in guardrail policy.")
+@click.option("--out-dir", default="kermion_exports/mitigations", help="Output directory for compiled mitigation bundle.")
+def compile_mitigations_cmd(
+    incident: str,
+    attack_file: str,
+    benign_file: str | None,
+    blocked_tools: tuple[str, ...],
+    out_dir: str,
+) -> None:
+    """Closed-Loop AI Mitigation Compiler (CF-075): patch Stage-1 ML, run Before/After regression diff & emit Sigma/MCP policies."""
+    import json as _json
+
+    from .ml import ClosedLoopMitigationCompiler
+
+    def _load_lines(path: str) -> list[str]:
+        raw = Path(path).read_text(encoding="utf-8", errors="ignore").strip()
+        if raw.startswith("["):
+            data = _json.loads(raw)
+            return [str(x) for x in data if str(x).strip()]
+        return [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+
+    attacks = _load_lines(attack_file)
+    benigns = _load_lines(benign_file) if benign_file else []
+
+    compiler = ClosedLoopMitigationCompiler()
+    bundle = compiler.compile(
+        incident_name=incident,
+        confirmed_attack_samples=attacks,
+        benign_hard_negatives=benigns,
+        blocked_mcp_tools=list(blocked_tools),
+    )
+    written = compiler.write_bundle(bundle, out_dir)
+    click.echo(bundle.markdown_report)
+    click.echo(f"Written {len(written)} mitigation artifacts to: {Path(out_dir).resolve()}")
+
+
 if __name__ == "__main__":
     main()

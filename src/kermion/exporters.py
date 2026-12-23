@@ -316,8 +316,18 @@ def export_detection_scaffolds(store: DualGraphStore, investigation_id: str) -> 
 
     entities = store.get_investigation_entities(inv.id)
     receipts = store.get_investigation_receipts(inv.id)
-    clean_domains = [e.canonical_value for e in entities if e.entity_type == EntityType.DOMAIN and e.hygiene_status == HygieneAction.ALLOW]
-    clean_ips = [e.canonical_value for e in entities if e.entity_type == EntityType.IP and e.hygiene_status == HygieneAction.ALLOW]
+
+    def _is_confirmed_blockable(e: EntityRecord) -> bool:
+        if e.hygiene_status != HygieneAction.ALLOW:
+            return False
+        attrs = e.attributes or {}
+        if attrs.get("entity_disposition") == "hunting_lead" and not attrs.get("corroborated"):
+            if int(attrs.get("vt_malicious", 0) or 0) == 0 and int(attrs.get("otx_pulse_count", 0) or 0) == 0:
+                return False
+        return True
+
+    clean_domains = [e.canonical_value for e in entities if e.entity_type == EntityType.DOMAIN and _is_confirmed_blockable(e)]
+    clean_ips = [e.canonical_value for e in entities if e.entity_type == EntityType.IP and _is_confirmed_blockable(e)]
     exfil_tokens = [e.canonical_value for e in entities if e.entity_type in (EntityType.TELEGRAM_BOT, EntityType.DISCORD_WEBHOOK)]
     ttps = [e.canonical_value.lower() for e in entities if e.entity_type == EntityType.ATTACK_PATTERN]
     receipt_refs = [f"{r.source_name}:{r.content_sha256[:12]}" for r in receipts[:8]]

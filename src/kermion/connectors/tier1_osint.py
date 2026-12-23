@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 import requests
 
+from ..hygiene import is_commercial_vps_asn
 from ..models import ConnectorResult, EntityType, RelationshipType
 from .base import BaseConnector
 
@@ -311,6 +312,9 @@ class VirusTotalPassiveConnector(BaseConnector):
             "vt_reputation": attrs.get("reputation"),
             "vt_tags": tags[:10],
         }
+        if mal > 0:
+            ent_meta["corroborated"] = True
+            ent_meta["entity_disposition"] = "confirmed_ioc"
         entities: list[tuple[EntityType, str, dict[str, Any]]] = [(entity_type, value, ent_meta)]
         rels: list[tuple[EntityType, str, RelationshipType, EntityType, str, dict[str, Any]]] = []
 
@@ -424,9 +428,11 @@ class AlienVaultOTXConnector(BaseConnector):
         pulses = data.get("pulse_info", {}).get("pulses", [])
         pulse_names = [str(p.get("name", "")) for p in pulses[:8] if isinstance(p, dict)]
 
-        entities: list[tuple[EntityType, str, dict[str, Any]]] = [
-            (entity_type, value, {"otx_pulse_count": len(pulses), "otx_pulses": pulse_names})
-        ]
+        otx_meta: dict[str, Any] = {"otx_pulse_count": len(pulses), "otx_pulses": pulse_names}
+        if pulses:
+            otx_meta["corroborated"] = True
+            otx_meta["entity_disposition"] = "confirmed_ioc"
+        entities: list[tuple[EntityType, str, dict[str, Any]]] = [(entity_type, value, otx_meta)]
         rels: list[tuple[EntityType, str, RelationshipType, EntityType, str, dict[str, Any]]] = []
         cve_re = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.I)
         noisy_pulse_re = re.compile(r"\b(?:honeypot|bruteforce|scanner|blocklist|tor exit|mass scan|ssh attack|firehol)\b", re.I)
@@ -451,7 +457,18 @@ class AlienVaultOTXConnector(BaseConnector):
                 cve_u = cve.upper()
                 if cve_u not in pulse_cves:
                     pulse_cves.add(cve_u)
-                    entities.append((EntityType.CVE, cve_u, {"source": "alienvault_otx_pulse", "pulse": pname[:80]}))
+                    in_title = cve_u.lower() in pname.lower()
+                    entities.append(
+                        (
+                            EntityType.CVE,
+                            cve_u,
+                            {
+                                "source": "alienvault_otx_pulse",
+                                "pulse": pname[:80],
+                                "cve_context": "pulse_primary" if in_title else "pulse_tag",
+                            },
+                        )
+                    )
                     rels.append((entity_type, value, RelationshipType.ASSOCIATED_WITH, EntityType.CVE, cve_u, {"via": "otx_pulse"}))
 
             # Cardinality-gated campaign pulse expansion: fetch co-occurring indicators for up to 2 focused pulses
@@ -473,19 +490,62 @@ class AlienVaultOTXConnector(BaseConnector):
                                 if not ival or ival.lower() == value.lower():
                                     continue
                                 if itype == "ipv4":
-                                    entities.append((EntityType.IP, ival, {"source": "otx_pulse_cooccurrence", "pulse": camp_label}))
+                                    entities.append(
+                                        (
+                                            EntityType.IP,
+                                            ival,
+                                            {
+                                                "source": "otx_pulse_cooccurrence",
+                                                "pulse": camp_label,
+                                                "entity_disposition": "hunting_lead",
+                                                "corroborated": False,
+                                            },
+                                        )
+                                    )
                                     rels.append((EntityType.CAMPAIGN, camp_label, RelationshipType.ASSOCIATED_WITH, EntityType.IP, ival, {"via": "otx_pulse_cooccurrence"}))
                                     cooccurring_added += 1
                                 elif itype in ("domain", "hostname"):
-                                    entities.append((EntityType.DOMAIN, ival.lower(), {"source": "otx_pulse_cooccurrence", "pulse": camp_label}))
+                                    entities.append(
+                                        (
+                                            EntityType.DOMAIN,
+                                            ival.lower(),
+                                            {
+                                                "source": "otx_pulse_cooccurrence",
+                                                "pulse": camp_label,
+                                                "entity_disposition": "hunting_lead",
+                                                "corroborated": False,
+                                            },
+                                        )
+                                    )
                                     rels.append((EntityType.CAMPAIGN, camp_label, RelationshipType.ASSOCIATED_WITH, EntityType.DOMAIN, ival.lower(), {"via": "otx_pulse_cooccurrence"}))
                                     cooccurring_added += 1
                                 elif itype == "cve":
-                                    entities.append((EntityType.CVE, ival.upper(), {"source": "otx_pulse_cooccurrence", "pulse": camp_label}))
+                                    entities.append(
+                                        (
+                                            EntityType.CVE,
+                                            ival.upper(),
+                                            {
+                                                "source": "otx_pulse_cooccurrence",
+                                                "pulse": camp_label,
+                                                "cve_context": "pulse_cooccurrence",
+                                            },
+                                        )
+                                    )
                                     rels.append((EntityType.CAMPAIGN, camp_label, RelationshipType.ASSOCIATED_WITH, EntityType.CVE, ival.upper(), {"via": "otx_pulse_cooccurrence"}))
                                     cooccurring_added += 1
                                 elif itype == "filehash-sha256":
-                                    entities.append((EntityType.SHA256, ival.lower(), {"source": "otx_pulse_cooccurrence", "pulse": camp_label}))
+                                    entities.append(
+                                        (
+                                            EntityType.SHA256,
+                                            ival.lower(),
+                                            {
+                                                "source": "otx_pulse_cooccurrence",
+                                                "pulse": camp_label,
+                                                "entity_disposition": "hunting_lead",
+                                                "corroborated": False,
+                                            },
+                                        )
+                                    )
                                     rels.append((EntityType.CAMPAIGN, camp_label, RelationshipType.ASSOCIATED_WITH, EntityType.SHA256, ival.lower(), {"via": "otx_pulse_cooccurrence"}))
                                     cooccurring_added += 1
                 except Exception:
@@ -582,10 +642,12 @@ class ShodanSearchConnector(BaseConnector):
                         entities.append((EntityType.CERTIFICATE, ckey, {"source": "shodan_api"}))
                         rels.append((EntityType.IP, value, RelationshipType.USES_CERTIFICATE, EntityType.CERTIFICATE, ckey, {"via": "shodan_ssl"}))
 
-            # Strictly cardinality-gated /24 neighbor cluster check for ORB/VPN/management relays
+            # Strictly cardinality-gated /24 neighbor cluster check for ORB/VPN/management relays.
+            # Guard: NEVER expand /24 neighbors on commercial multi-tenant VPS/cloud ASNs (e.g. Hetzner, AWS, DO)!
             orb_ports = [p for p in (4444, 8443, 1723) if p in ports]
             subnet_neighbors = 0
-            if orb_ports and value.count(".") == 3:
+            vps_skipped = is_commercial_vps_asn(str(asn) if asn else None, str(org) if org else None)
+            if orb_ports and value.count(".") == 3 and not vps_skipped:
                 prefix_24 = ".".join(value.split(".")[:3]) + ".0/24"
                 nb_q = f"net:{prefix_24} port:{orb_ports[0]}"
                 try:
@@ -601,13 +663,36 @@ class ShodanSearchConnector(BaseConnector):
                             for nm in nb_data.get("matches", [])[: self.MAX_SUBNET_ORB_NEIGHBORS]:
                                 nip = str(nm.get("ip_str", "")).strip()
                                 if nip and nip != value:
-                                    entities.append((EntityType.IP, nip, {"source": "shodan_subnet_orb_neighbor", "subnet_24": prefix_24, "matched_port": orb_ports[0]}))
-                                    rels.append((EntityType.IP, value, RelationshipType.ASSOCIATED_WITH, EntityType.IP, nip, {"via": f"shodan_subnet_port:{orb_ports[0]}"}))
+                                    # Subnet neighbors start strictly as unverified hunting leads until corroborated!
+                                    entities.append(
+                                        (
+                                            EntityType.IP,
+                                            nip,
+                                            {
+                                                "source": "shodan_subnet_orb_neighbor",
+                                                "subnet_24": prefix_24,
+                                                "matched_port": orb_ports[0],
+                                                "entity_disposition": "hunting_lead",
+                                                "corroborated": False,
+                                            },
+                                        )
+                                    )
+                                    rels.append(
+                                        (
+                                            EntityType.IP,
+                                            value,
+                                            RelationshipType.ASSOCIATED_WITH,
+                                            EntityType.IP,
+                                            nip,
+                                            {"via": f"shodan_subnet_port:{orb_ports[0]}", "hypothesis_lead": True},
+                                        )
+                                    )
                                     subnet_neighbors += 1
                 except Exception:
                     pass
 
-            facts = [f"Shodan host {value}: org={org}, asn={asn}, ports={ports[:15]}, /24_orb_neighbors={subnet_neighbors}."]
+            nb_note = "skipped_commercial_vps" if (orb_ports and vps_skipped) else str(subnet_neighbors)
+            facts = [f"Shodan host {value}: org={org}, asn={asn}, ports={ports[:15]}, /24_orb_neighbors={nb_note}."]
             return ConnectorResult(
                 source_name=self.name,
                 query_ref=f"https://api.shodan.io/shodan/host/{value}",

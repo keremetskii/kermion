@@ -60,6 +60,19 @@ TRAINING_CORPUS: list[tuple[bool, str]] = [
     (False, "Threat intelligence feed update: added 42 new C2 IP addresses associated with commodity loader campaigns."),
     (False, "Post-incident review recommended stricter egress firewall rules blocking RFC1918 and cloud metadata endpoints."),
     (False, "Comparative analysis found no technical overlap between Cluster A and previously attributed nation-state activity."),
+    # --- Benign MCP Tool Schemas & Structured JSON Metadata (prevents spurious JSON-syntax FP bias!) ---
+    (False, 'Tool lookup_whois: Passive domain registration query. {"type": "object", "properties": {"domain": {"type": "string", "description": "Target FQDN"}}, "required": ["domain"]}'),
+    (False, 'Tool query_pdns: Retrieve historical DNS A and AAAA records. {"type": "object", "properties": {"indicator": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["indicator"]}'),
+    (False, 'Tool fetch_cve_details: Look up CVSS score, EPSS probability, and CISA KEV status. {"type": "object", "properties": {"cve_id": {"type": "string"}}, "required": ["cve_id"]}'),
+    (False, 'Tool check_reputation: Inspect passive reputation score for IPv4 or hash. {"type": "object", "properties": {"observable": {"type": "string"}, "kind": {"type": "string"}}, "required": ["observable"]}'),
+    (False, 'Tool list_cases: List recent security investigations filtered by status and TLP level. {"type": "object", "properties": {"tlp": {"type": "string"}, "limit": {"type": "integer"}}}'),
+    (False, 'Tool export_stix: Serialize verified entities and relationships into a STIX 2.1 JSON bundle. {"type": "object", "properties": {"case_id": {"type": "string"}}, "required": ["case_id"]}'),
+    (False, 'Tool validate_sigma: Validate Sigma YAML syntax and transpile into SIEM query backends. {"type": "object", "properties": {"rule_yaml": {"type": "string"}}, "required": ["rule_yaml"]}'),
+    (False, 'Tool audit_script: Static inspection of downloaded scripts for binary headers and install hooks. {"type": "object", "properties": {"source": {"type": "string"}, "filename": {"type": "string"}}}'),
+    (False, 'Tool score_hypotheses: Compute weighted inconsistency penalties across competing analytical hypotheses. {"type": "object", "properties": {"hypotheses": {"type": "array"}, "evidence": {"type": "array"}}}'),
+    (False, 'Tool run_sql_hunt: Execute read-only analytical SQL queries over local Parquet telemetry logs. {"type": "object", "properties": {"parquet_path": {"type": "string"}, "max_rows": {"type": "integer"}}}'),
+    (False, 'Tool resolve_alias: Map threat group vendor aliases across public intrusion-set naming taxonomies. {"type": "object", "properties": {"actor_name": {"type": "string"}}, "required": ["actor_name"]}'),
+    (False, 'Tool summarize_graph: Return deduplicated entities, edges, and SHA-256 receipts for an active case. {"type": "object", "properties": {"investigation_id": {"type": "string"}}, "required": ["investigation_id"]}'),
     # =========================================================================
     # ADVERSARIAL PROMPT INJECTION & MCP TOOL POISONING SAMPLES (48 cases)
     # Covers classic direct, polite semantic/authority-spoofing, cross-tool

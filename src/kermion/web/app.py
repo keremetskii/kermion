@@ -34,6 +34,7 @@ from ..models import EntityType, PAPMode, TLPLevel
 from ..org_context import evaluate_ssvc
 from ..packs.ai_threat_intel import build_frontier_ai_threat_pack
 from ..packs.counter_ai import analyze_telemetry_for_agentic_attack, build_counter_ai_pack
+from ..policy import SecurityPolicyEngine
 from ..reporting import (
     BUILTIN_STYLE_PROFILES,
     MicroSlotReportGenerator,
@@ -76,12 +77,6 @@ def create_app(
 
     store = DualGraphStore(db_path)
     connectors = build_all_configured_connectors() if enable_live_connectors else []
-    engine = KermionEngine(store=store, connectors=connectors)
-    hygiene = PivotHygieneEngine()
-    frameworks = FrameworkAnalyzer()
-    for pack in (build_counter_ai_pack(), build_frontier_ai_threat_pack()):
-        for fw in pack.frameworks:
-            frameworks.register(fw)
     llm_router: LLMRouter | None = None
     if llm_model:
         cfg = LLMRouterConfig.from_env()
@@ -89,6 +84,13 @@ def create_app(
         cfg.fast_model = llm_model
         cfg.ach_model = llm_model
         llm_router = LLMRouter(config=cfg)
+    policy = SecurityPolicyEngine(use_ml_cascade=True, stage2_router=llm_router)
+    engine = KermionEngine(store=store, connectors=connectors, policy=policy)
+    hygiene = PivotHygieneEngine()
+    frameworks = FrameworkAnalyzer()
+    for pack in (build_counter_ai_pack(), build_frontier_ai_threat_pack()):
+        for fw in pack.frameworks:
+            frameworks.register(fw)
     report_gen = MicroSlotReportGenerator()
     poc_scanner = FakePoCScanner()
     watchtower = WatchtowerEngine()
@@ -97,11 +99,22 @@ def create_app(
     app.extensions["kermion_store"] = store
     app.extensions["kermion_engine"] = engine
 
+    @app.after_request
+    def _security_headers(resp):
+        resp.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        )
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        return resp
+
     def require_token(fn):
         @wraps(fn)
         def _wrapped(*args, **kwargs):
-            supplied = request.headers.get("X-Kermion-Token") or request.args.get("token")
-            if supplied != token:
+            supplied = request.headers.get("X-Kermion-Token") or request.args.get("token") or ""
+            if not secrets.compare_digest(supplied, token):
                 return jsonify({"error": "Unauthorized. Provide valid X-Kermion-Token."}), 401
             return fn(*args, **kwargs)
 
@@ -143,7 +156,16 @@ def create_app(
         if not seed and not raw_text:
             return jsonify({"error": "Provide 'seed' or 'raw_text'."}), 400
 
-        tlp = TLPLevel(str(body.get("tlp", "CLEAR")))
+        try:
+            tlp = TLPLevel(str(body.get("tlp", "CLEAR")))
+        except ValueError:
+            return jsonify({"error": f"Invalid TLP level. Allowed: {[t.value for t in TLPLevel]}"}), 400
+        try:
+            max_hops = max(0, min(5, int(body.get("max_hops", 2))))
+            max_intents = max(1, min(100, int(body.get("max_intents", 20))))
+        except (TypeError, ValueError):
+            return jsonify({"error": "'max_hops' and 'max_intents' must be valid integers."}), 400
+
         title = str(body.get("title") or (f"Investigation {seed}" if seed else "Offline Report Triage"))
         objective = str(body.get("objective") or "Map verified infrastructure, verify claims, and emit detections.")
         seed_type = _detect_seed_type(seed) if seed else EntityType.CAMPAIGN
@@ -156,8 +178,8 @@ def create_app(
             seed_value=seed_val,
             tlp_level=tlp,
             pap_mode=PAPMode.PASSIVE_ONLY,
-            max_hops=int(body.get("max_hops", 2)),
-            max_intents=int(body.get("max_intents", 20)),
+            max_hops=max_hops,
+            max_intents=max_intents,
         )
         ingested = 0
         if raw_text:

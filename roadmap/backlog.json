@@ -118,9 +118,9 @@
     {
       "id": "CF-006",
       "epic": "E01",
-      "title": "PostgreSQL 16 async adapter (psycopg3) + migrations parity with SQLite",
+      "title": "PostgreSQL 16 async adapter (psycopg3) + migrations parity with SQLite (partial adapter; full engine parity in progress)",
       "phase": "MVP v0.1",
-      "status": "done",
+      "status": "in_progress",
       "priority": "P0",
       "data_mode": "Local",
       "module": "src/kermion/storage_pg.py"
@@ -810,10 +810,10 @@
       "epic": "E12",
       "title": "Closed-Loop AI Mitigation Exporter (auto-compile confirmed threats into classifier hard-negative/positive training sets, guardrail policies & before/after eval regression diffs)",
       "phase": "v0.5",
-      "status": "planned",
+      "status": "done",
       "priority": "P1",
       "data_mode": "Local",
-      "module": "src/kermion/mitigations/"
+      "module": "src/kermion/ml/mitigation_compiler.py"
     },
     {
       "id": "CF-076",
