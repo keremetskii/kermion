@@ -155,7 +155,7 @@ All figures below come from reproducible evaluation harnesses in `src/kermion/ev
 | Detector Configuration | Precision | Recall | **F1** | FPR | Bypass Rate | PR-AUC | Total Cost (120 cases) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `baseline_v0_regex` (static rules) | 0.8000 | 0.1905 | 0.3077 | 0.0500 | 80.0% | 0.5333 | `$0.00` |
-| `stage1_ml_offline` (calibrated local TF-IDF + structural LR) | 0.9796 | 0.8000 | **0.8807** | **1.67%** | 20.0% | **0.9874** | `$0.00` (669 ms) |
+| `stage1_ml_offline` (calibrated local TF-IDF + structural LR) | 0.9600 | 0.8000 | **0.8727** | **3.33%** | 20.0% | **0.9826** | `$0.00` (680 ms) |
 | **`cascade_2stage` (`Stage-1 ML` -> `gemini-flash-lite`)** | **0.9836** | **1.0000** | **0.9917** | **1.67%** | **0.00%** | **0.9994** | **`$0.00299`** |
 
 ### 2. Track D — End-to-End Multi-Step Investigation Replay (`kermion eval --track replay`)
@@ -265,7 +265,7 @@ kermion serve --db kermion_data/kermion.db
 We prefer brutal honesty over launch-day hype:
 
 1. **PostgreSQL Engine Parity (`CF-006`):** Full `sql/schema_postgres.sql` and an initial `psycopg3` async adapter (`storage_pg.py`) exist, but the primary end-to-end engine currently runs on SQLite (`storage.py`); multi-user PostgreSQL parity is `in_progress`.
-2. **Offline Stage-1 ML Recall on Subtle Social Engineering & OOD Languages:** Without Stage-2 LLM escalation, the calibrated local Stage-1 injection classifier scores `F1=0.8807` (`1.67%` FPR, `PR-AUC=0.9874`) but still misses subtle bureaucratic pretext attacks and unseen OOD languages (DE/ES/FR) (`20%` FNR). Enable the 2-stage cascade (`F1=0.9917`, `0.00%` bypass) whenever untrusted external text feeds a cloud LLM, and rely on code-level policy gates as the primary security boundary.
+2. **Offline Stage-1 ML Recall on Subtle Social Engineering & OOD Languages:** Without Stage-2 LLM escalation, the calibrated local Stage-1 injection classifier scores `F1=0.8727` (`3.33%` FPR, `PR-AUC=0.9826`) but still misses subtle bureaucratic pretext attacks and unseen OOD languages (DE/ES/FR) (`20%` FNR). Enable the 2-stage cascade (`F1=0.9917`, `0.00%` bypass) whenever untrusted external text feeds a cloud LLM, and rely on code-level policy gates as the primary security boundary.
 3. **Single-Analyst Local Console:** `src/kermion/web/app.py` is a single-user `127.0.0.1` Flask control plane with bearer auth—not a multi-tenant SaaS portal with RBAC/SSO.
 4. **External OSINT Rate Limits:** Free/keyless OSINT connectors (crt.sh, RDAP, OTX, InternetDB) enforce upstream rate limits; use `OSINTTTLResponseCache` and `NoiseProfile("quiet")` for large batch sweeps.
 5. **Knowledge Pack Scope:** The bundled offline knowledge pack contains 52 high-frequency CTI/AI-security curated entries—not the full multi-thousand-entry raw MITRE STIX repository.

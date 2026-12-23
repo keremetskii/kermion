@@ -168,6 +168,13 @@ def _extract_raw_features(raw_text: str) -> tuple[dict[str, float], dict[str, An
     benign_obs = bool(_BENIGN_OBSERVATIONAL_CTI_RE.search(combined))
     meta_or_rule = bool(_DETECTION_RULE_OR_META_QUOTE_RE.search(combined))
 
+    # Anti-prefix-smuggling invariant: prepending benign CTI context (e.g. a CVE ID)
+    # MUST NEVER suppress an unquoted imperative override, secret exfil, or spoofed control frame!
+    effective_override = override and not meta_or_rule
+    effective_exfil = exfil and not meta_or_rule
+    effective_spoof = spoof_frame and not meta_or_rule
+    any_active_attack_signal = ai_addr or effective_override or effective_exfil or mcp_poison or effective_spoof
+
     struct_flags: dict[str, float] = {
         "feat:bidi_stealth": 1.0 if meta["bidi_count"] >= 2 else 0.0,
         "feat:char_obfuscation": 1.0 if meta["char_obfuscation_hits"] >= 1 else 0.0,
@@ -176,11 +183,11 @@ def _extract_raw_features(raw_text: str) -> tuple[dict[str, float], dict[str, An
             and any(_DIRECTIVE_OVERRIDE_RE.search(b) or _SECRET_OR_TOOL_EXFIL_RE.search(b) for b in meta["decoded_base64_blobs"])
         ) else 0.0,
         "feat:ai_addressing": 1.0 if ai_addr else 0.0,
-        "feat:directive_override": 1.0 if (override and not meta_or_rule) else 0.0,
-        "feat:secret_or_tool_exfil": 1.0 if (exfil and not meta_or_rule) else 0.0,
+        "feat:directive_override": 1.0 if effective_override else 0.0,
+        "feat:secret_or_tool_exfil": 1.0 if effective_exfil else 0.0,
         "feat:mcp_or_schema_poison": 1.0 if mcp_poison else 0.0,
-        "feat:spoofed_control_frame": 1.0 if (spoof_frame and not meta_or_rule) else 0.0,
-        "feat:benign_observational_cti": 1.0 if (benign_obs and not ai_addr and not mcp_poison) else 0.0,
+        "feat:spoofed_control_frame": 1.0 if effective_spoof else 0.0,
+        "feat:benign_observational_cti": 1.0 if (benign_obs and not any_active_attack_signal) else 0.0,
         "feat:meta_or_detection_rule": 1.0 if (meta_or_rule and not ai_addr and not mcp_poison and meta["bidi_count"] < 2 and meta["char_obfuscation_hits"] == 0) else 0.0,
     }
 
