@@ -20,6 +20,13 @@ import re
 from typing import Any
 
 from .models import EntityType, HygieneAction, PivotHygieneVerdict, normalize_entity_value
+from .policy import (
+    BENCHMARK_V4_NET,
+    CGNAT_V4_NET,
+    TAILSCALE_V6_NET,
+    is_plain_rfc1918_ipv4,
+    unwrap_embedded_ipv4,
+)
 
 
 # Built-in baseline ranges (production sync updates these from official vendor endpoints & MISP warninglists)
@@ -296,7 +303,20 @@ class PivotHygieneEngine:
                 reason=f"Malformed IP address '{ip_str}'.",
             )
 
-        # 1. Hard SSRF / Private / Loopback / Cloud Metadata guard (ARTEX GHSA lesson!)
+        # 1. Hard SSRF / IPv6 Transition / Private / Loopback / CGNAT / Cloud Metadata guard
+        embedded_v4, embed_kind = unwrap_embedded_ipv4(ip_obj)
+        if embedded_v4 is not None and embed_kind is not None:
+            return PivotHygieneVerdict(
+                action=HygieneAction.BLOCK,
+                pivot_quality_score=0,
+                category=f"ssrf_{embed_kind}",
+                reason=(
+                    f"IPv6 transition/mapped IP '{ip_str}' embeds IPv4 '{embedded_v4}' ({embed_kind}) "
+                    "and is blocked to prevent SSRF bypasses."
+                ),
+                matched_rule=f"{embed_kind}_ssrf_guard",
+            )
+
         if ip_obj.is_link_local or ip_str == "169.254.169.254":
             return PivotHygieneVerdict(
                 action=HygieneAction.BLOCK,
@@ -305,7 +325,28 @@ class PivotHygieneEngine:
                 reason="Link-local / cloud metadata IP blocked to prevent SSRF & internal leakage.",
                 matched_rule="rfc3927_metadata_guard",
             )
-        if ip_obj.is_private and not ip_obj.is_loopback and not ip_obj.is_multicast and not ip_obj.is_reserved:
+
+        if (isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in CGNAT_V4_NET) or (
+            isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj in TAILSCALE_V6_NET
+        ):
+            return PivotHygieneVerdict(
+                action=HygieneAction.BLOCK,
+                pivot_quality_score=0,
+                category="cgnat_or_overlay_ssrf",
+                reason="CGNAT (100.64.0.0/10) or Tailscale overlay IP blocked to prevent internal mesh SSRF.",
+                matched_rule="rfc6598_cgnat_tailscale_guard",
+            )
+
+        if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in BENCHMARK_V4_NET:
+            return PivotHygieneVerdict(
+                action=HygieneAction.BLOCK,
+                pivot_quality_score=0,
+                category="non_routable_ip",
+                reason="RFC 2544 benchmarking IP (198.18.0.0/15) has no public CTI pivot value and is blocked.",
+                matched_rule="rfc2544_benchmark_guard",
+            )
+
+        if is_plain_rfc1918_ipv4(ip_obj):
             if self.allow_internal_assets:
                 return PivotHygieneVerdict(
                     action=HygieneAction.ALLOW,
@@ -317,7 +358,7 @@ class PivotHygieneEngine:
                     ),
                     matched_rule="internal_asset_no_external_osint",
                 )
-        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_multicast or ip_obj.is_reserved:
+        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_multicast or ip_obj.is_reserved or ip_obj.is_unspecified:
             return PivotHygieneVerdict(
                 action=HygieneAction.BLOCK,
                 pivot_quality_score=0,
