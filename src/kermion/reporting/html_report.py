@@ -170,7 +170,19 @@ def render_interactive_html_report(
     defanged_list = "\n".join(i.display_value for i in clean_iocs)
     raw_list = "\n".join(i.technical_value for i in clean_iocs)
 
+    timeline_stamps = sorted(
+        {
+            ts
+            for ts in (
+                [e.first_observed_at for e in entities if e.first_observed_at]
+                + [r.observed_at for r in rels if r.observed_at]
+            )
+            if ts
+        }
+    )
+
     graph_payload = {
+        "timeline": timeline_stamps,
         "nodes": [
             {
                 "id": e.id,
@@ -179,6 +191,8 @@ def render_interactive_html_report(
                 "hygiene": e.hygiene_status.value,
                 "hygiene_reason": e.hygiene_reason or "",
                 "score": e.pivot_quality_score,
+                "first_seen": e.first_observed_at,
+                "valid_from": e.valid_from,
                 "attrs": e.attributes,
             }
             for e in entities
@@ -189,6 +203,7 @@ def render_interactive_html_report(
                 "target": r.target_entity_id,
                 "rel": r.rel_type.value,
                 "admiralty": r.admiralty_grade,
+                "observed_at": r.observed_at,
             }
             for r in rels
         ],
@@ -399,12 +414,17 @@ def render_interactive_html_report(
   <section id="pane-graph" class="pane">
     <div class="card">
       <div class="card-head">
-        <strong>Threat Reality Graph (Click any node to inspect hygiene &amp; attributes)</strong>
+        <strong>Threat Reality Graph &amp; Temporal Replay (Click any node to inspect hygiene &amp; attributes)</strong>
         <div>
           <button class="btn" onclick="zoomGraph(1.2)">Zoom +</button>
           <button class="btn" onclick="zoomGraph(0.83)">Zoom -</button>
           <button class="btn" onclick="resetZoom()">Reset</button>
         </div>
+      </div>
+      <div class="toolbar" style="background:var(--card);border:1px solid var(--border);border-radius:9px;padding:8px 12px;">
+        <button class="btn primary" id="replayPlayBtn" onclick="toggleReplay()">Play Replay</button>
+        <input type="range" id="timeSlider" min="0" max="{max(0, len(timeline_stamps) - 1)}" value="{max(0, len(timeline_stamps) - 1)}" oninput="onTimeSlider(this.value)" style="flex:1;accent-color:#58a6ff;cursor:pointer;" />
+        <span class="pill" id="timeReadout">Full Timeline ({len(entities)} nodes)</span>
       </div>
       <div class="graph-grid">
         <div>
@@ -469,6 +489,44 @@ def render_interactive_html_report(
 const GRAPH_DATA = {graph_json_safe};
 const STIX_BUNDLE = {stix_json_safe};
 let graphScale = 1.0;
+let replayStepIdx = Math.max(0, (GRAPH_DATA.timeline || []).length - 1);
+let replayTimer = null;
+
+function onTimeSlider(val) {{
+  replayStepIdx = parseInt(val, 10) || 0;
+  renderGraph();
+}}
+
+function toggleReplay() {{
+  const tl = GRAPH_DATA.timeline || [];
+  const btn = document.getElementById('replayPlayBtn');
+  const slider = document.getElementById('timeSlider');
+  if (replayTimer) {{
+    clearInterval(replayTimer);
+    replayTimer = null;
+    if (btn) btn.textContent = 'Play Replay';
+    return;
+  }}
+  if (tl.length <= 1) {{
+    renderGraph();
+    return;
+  }}
+  if (replayStepIdx >= tl.length - 1) replayStepIdx = 0;
+  if (slider) slider.value = String(replayStepIdx);
+  if (btn) btn.textContent = 'Pause Replay';
+  renderGraph();
+  replayTimer = setInterval(() => {{
+    if (replayStepIdx >= tl.length - 1) {{
+      clearInterval(replayTimer);
+      replayTimer = null;
+      if (btn) btn.textContent = 'Play Replay';
+      return;
+    }}
+    replayStepIdx += 1;
+    if (slider) slider.value = String(replayStepIdx);
+    renderGraph();
+  }}, 650);
+}}
 
 function showTab(name, btn) {{
   document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
@@ -530,19 +588,37 @@ function nodeColor(n) {{
 function renderGraph() {{
   const svg = document.getElementById('graphSvg');
   while (svg.firstChild) svg.removeChild(svg.firstChild);
-  const nodes = GRAPH_DATA.nodes || [];
-  const edges = GRAPH_DATA.edges || [];
+  const allNodes = GRAPH_DATA.nodes || [];
+  const allEdges = GRAPH_DATA.edges || [];
+  const tl = GRAPH_DATA.timeline || [];
+  const cutoff = (tl.length > 0 && replayStepIdx < tl.length) ? tl[replayStepIdx] : '';
+
+  const nodes = cutoff ? allNodes.filter(n => !n.first_seen || n.first_seen <= cutoff) : allNodes;
+  const visibleIds = new Set(nodes.map(n => n.id));
+  const edges = allEdges.filter(e => visibleIds.has(e.source) && visibleIds.has(e.target) && (!cutoff || !e.observed_at || e.observed_at <= cutoff));
+
+  const readout = document.getElementById('timeReadout');
+  if (readout) {{
+    if (!tl.length) {{
+      readout.textContent = `Full Timeline (${{nodes.length}} nodes)`;
+    }} else {{
+      const shortTs = String(cutoff || tl[tl.length - 1]).slice(0, 19).replace('T', ' ') + 'Z';
+      readout.textContent = `Step ${{replayStepIdx + 1}}/${{tl.length}} · ${{shortTs}} (${{nodes.length}}/${{allNodes.length}} nodes)`;
+    }}
+  }}
+
   const cx = 430, cy = 260;
   const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
   g.setAttribute('transform', `translate(${{cx * (1 - graphScale)}},${{cy * (1 - graphScale)}}) scale(${{graphScale}})`);
 
+  // Compute deterministic coordinates over allNodes so entities never jump during Temporal Replay!
   const pos = {{}};
-  nodes.forEach((n, idx) => {{
+  allNodes.forEach((n, idx) => {{
     if (idx === 0) {{
       pos[n.id] = {{ x: cx, y: cy }};
     }} else {{
       const ring = idx <= 8 ? 145 : 225;
-      const countInRing = idx <= 8 ? Math.min(8, nodes.length - 1) : Math.max(1, nodes.length - 9);
+      const countInRing = idx <= 8 ? Math.min(8, allNodes.length - 1) : Math.max(1, allNodes.length - 9);
       const angle = ((idx <= 8 ? idx - 1 : idx - 9) / countInRing) * Math.PI * 2 - Math.PI / 2;
       pos[n.id] = {{ x: cx + Math.cos(angle) * ring * 1.35, y: cy + Math.sin(angle) * ring * 0.92 }};
     }}

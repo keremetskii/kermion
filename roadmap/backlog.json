@@ -638,12 +638,12 @@
     {
       "id": "CF-058",
       "epic": "E10",
-      "title": "Temporal Graph Replay (bi-temporal time-slider cinema of adversary infra spin-up & rotation)",
+      "title": "Temporal Graph Replay (bi-temporal time-slider cinema of adversary infra spin-up & rotation inside air-gapped HTML dossier)",
       "phase": "v0.5",
-      "status": "planned",
+      "status": "done",
       "priority": "P2",
       "data_mode": "Local",
-      "module": "web/components/timeline/"
+      "module": "src/kermion/reporting/html_report.py"
     },
     {
       "id": "CF-059",
