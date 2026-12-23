@@ -40,6 +40,7 @@ from .hygiene import PivotHygieneEngine
 from .hypothesis_loop import HypothesisDrivenACHOrchestrator
 from .knowledge import KnowledgePack
 from .mcp_registry import TLP_RANK
+from .ml.clustering import CampaignArtifact, SemanticCampaignClusterer
 from .models import ACHRating, EntityType, HygieneAction, PAPMode, TLPLevel
 from .org_context import evaluate_ssvc
 from .packs.ai_threat_intel import (
@@ -349,6 +350,29 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["investigation_id", "out_zip"],
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "cluster_campaigns",
+        "description": "Cluster threat advisories, phishing kits, dark-web posts, or AI-abuse prompt sweeps semantically using cohesion-gated cosine clustering while preserving novel singletons.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "artifacts": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "artifact_id": {"type": "string"},
+                            "text": {"type": "string"},
+                        },
+                        "required": ["artifact_id", "text"],
+                    },
+                },
+                "min_similarity": {"type": "number", "default": 0.10},
+            },
+            "required": ["artifacts"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
 ]
 
@@ -1018,6 +1042,17 @@ class KermionMCPServer:
                     "verified": ver.ok,
                 }
             )
+
+        if name == "cluster_campaigns":
+            raw_arts = args.get("artifacts") or []
+            arts = [
+                CampaignArtifact(artifact_id=str(a["artifact_id"]), text=str(a["text"]))
+                for a in raw_arts
+                if isinstance(a, dict) and "artifact_id" in a and "text" in a
+            ]
+            min_sim = float(args.get("min_similarity", 0.10))
+            res = SemanticCampaignClusterer(min_similarity=min_sim).cluster(arts)
+            return self._ok(res.to_dict())
 
         return self._err(f"Unknown tool: {name}")
 

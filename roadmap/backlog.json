@@ -798,9 +798,9 @@
     {
       "id": "CF-074",
       "epic": "E12",
-      "title": "Semantic Campaign & Threat Actor Clustering (Sentence Embeddings + HDBSCAN / Cosine Graph Clustering across dark-web posts, phishing kits & misuse prompts)",
+      "title": "Semantic Campaign & Threat Actor Clustering (Cohesion-Gated Hybrid Multi-View TF-IDF + Pluggable Dense Embeddings + Exact ARI/NMI/FMR Benchmark)",
       "phase": "v0.5",
-      "status": "planned",
+      "status": "done",
       "priority": "P1",
       "data_mode": "Local/ML",
       "module": "src/kermion/ml/clustering.py"

@@ -1082,5 +1082,39 @@ def hypothesis_loop_cmd(investigation_id: str, db: str, json_out: bool) -> None:
         store.close()
 
 
+@main.command("cluster-campaigns")
+@click.option("--benchmark", is_flag=True, help="Run the 30-artifact offline Semantic Campaign Clustering benchmark (ARI/NMI/FMR).")
+@click.option("--db", default=None, help="Optional Kermion SQLite DB to cluster stored investigations.")
+@click.option("--min-sim", default=0.10, show_default=True, type=float, help="Minimum average-linkage cosine cohesion threshold.")
+@click.option("--json-out", is_flag=True, help="Output structured JSON clustering result.")
+def cluster_campaigns_cmd(benchmark: bool, db: str | None, min_sim: float, json_out: bool) -> None:
+    """Semantic Campaign & AI-Misuse Clustering (CF-074) across advisories, cases, or benchmark fixtures."""
+    import json as _json
+
+    from .ml.clustering import CampaignArtifact, SemanticCampaignClusterer, run_clustering_benchmark
+
+    if benchmark or not db:
+        res = run_clustering_benchmark(min_similarity=min_sim)
+    else:
+        store = DualGraphStore(db)
+        try:
+            rows = store.conn.execute("SELECT id, title, objective, seed_type, seed_value FROM investigations").fetchall()
+            arts = [
+                CampaignArtifact(
+                    artifact_id=r["id"][:8],
+                    text=f"{r['title']} {r['objective']} {r['seed_type']}:{r['seed_value']}",
+                )
+                for r in rows
+            ]
+            res = SemanticCampaignClusterer(min_similarity=min_sim).cluster(arts)
+        finally:
+            store.close()
+
+    if json_out:
+        click.echo(_json.dumps(res.to_dict(), indent=2))
+    else:
+        click.echo(res.to_markdown())
+
+
 if __name__ == "__main__":
     main()
