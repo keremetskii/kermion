@@ -191,10 +191,13 @@ def compile_factsheet_from_store(
 
     entities = store.get_investigation_entities(inv.id)
     receipts = store.get_investigation_receipts(inv.id)
+    retracted_map = store.get_retracted_receipts(inv.id)
+    retracted_ids = set(retracted_map.keys())
     fact_nodes = store.get_exploration_nodes(inv.id, ExplorationNodeType.FACT)
     hygiene_nodes = store.get_exploration_nodes(inv.id, ExplorationNodeType.HYGIENE_BLOCK)
     entity_lineage = store.get_entity_fact_lineage(inv.id)
     receipt_by_id = {r.id: r for r in receipts}
+    fact_node_receipt_by_id = {fn.id: fn.evidence_receipt_id for fn in fact_nodes if fn.evidence_receipt_id}
 
     facts: list[FactItem] = []
     node_id_to_fids: dict[str, list[str]] = {}
@@ -206,6 +209,9 @@ def compile_factsheet_from_store(
     all_clean_ent_vals = [e.canonical_value for e in entities if e.hygiene_status != HygieneAction.BLOCK]
 
     for fn in fact_nodes:
+        # Non-monotonic belief revision: exclude FACT nodes whose receipt was retracted!
+        if fn.evidence_receipt_id and fn.evidence_receipt_id in retracted_ids:
+            continue
         rec = receipt_by_id.get(fn.evidence_receipt_id or "")
         for text_fact in fn.content.get("facts", []):
             fid = f"F{f_idx}"
@@ -357,6 +363,16 @@ def compile_factsheet_from_store(
 
         lin = entity_lineage.get(e.id, {})
         min_hop = int(lin.get("min_hop", 1))
+        # Non-monotonic belief revision: if every receipt supporting a non-seed entity has been retracted,
+        # exclude that entity from active Confirmed IOCs and Hunting Leads!
+        if retracted_ids and min_hop > 0:
+            supporting_rids = set(lin.get("receipt_ids", []))
+            for nid in lin.get("node_ids", []):
+                rid_from_node = fact_node_receipt_by_id.get(nid)
+                if rid_from_node:
+                    supporting_rids.add(rid_from_node)
+            if supporting_rids and supporting_rids.issubset(retracted_ids):
+                continue
         ent_fids = _resolve_entity_fact_ids(e)
 
         if e.entity_type == EntityType.CVE:
@@ -493,6 +509,10 @@ def compile_factsheet_from_store(
     if hygiene_nodes:
         gaps.append(
             f"{len(hygiene_nodes)} CDN/noise/sinkhole/ISP-PTR node(s) intentionally excluded by Pivot Hygiene to prevent false clustering."
+        )
+    if retracted_map:
+        gaps.append(
+            f"{len(retracted_map)} evidence receipt(s) were retracted via analyst belief revision and excluded from active facts/IOCs."
         )
 
     return FactSheet(

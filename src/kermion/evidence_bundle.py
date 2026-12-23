@@ -176,6 +176,7 @@ def export_evidence_bundle_zip(
     stix_bundle = export_stix21_bundle(store, inv.id)
 
     receipts = store.get_investigation_receipts(inv.id)
+    retracted_receipts = store.get_retracted_receipts(inv.id)
     entities = store.get_investigation_entities(inv.id)
     relationships = store.get_investigation_relationships(inv.id)
     chain_ok, chain_total, chain_msg = store.verify_audit_chain()
@@ -256,6 +257,8 @@ def export_evidence_bundle_zip(
         "pap_mode": inv.pap_mode.value,
         "created_at_utc": utcnow_iso(),
         "receipt_count": len(receipts),
+        "retracted_receipt_count": len(retracted_receipts),
+        "retracted_receipts": retracted_receipts,
         "entity_count": len(entities),
         "relationship_count": len(relationships),
         "audit_chain_verified": chain_ok,

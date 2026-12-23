@@ -235,3 +235,27 @@ CREATE TABLE IF NOT EXISTS dreamer_batches (
     proposals           JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- -----------------------------------------------------------------------------
+-- 8. NON-MONOTONIC BELIEF REVISION & BELL-LAPADULA SENSITIVE VALUE INDEX
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS receipt_retractions (
+    receipt_id          UUID PRIMARY KEY REFERENCES evidence_receipts(id) ON DELETE CASCADE,
+    investigation_id    UUID NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    reason              TEXT NOT NULL,
+    retracted_by        TEXT NOT NULL DEFAULT 'analyst',
+    retracted_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_retractions_inv ON receipt_retractions (investigation_id);
+
+CREATE TABLE IF NOT EXISTS tlp_sensitive_values (
+    investigation_id    UUID NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    normalized_value    TEXT NOT NULL,
+    tlp_level           TEXT NOT NULL,
+    source_name         TEXT NOT NULL DEFAULT 'sidecar',
+    recorded_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (investigation_id, normalized_value)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sensitive_tlp ON tlp_sensitive_values (tlp_level);

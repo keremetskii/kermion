@@ -360,19 +360,37 @@ class PostgresDualGraphStore:
         self.conn.commit()
         return receipt
 
-    def get_investigation_receipts(self, investigation_id: str) -> list[EvidenceReceipt]:
+    def get_investigation_receipts(
+        self,
+        investigation_id: str,
+        include_retracted: bool = False,
+    ) -> list[EvidenceReceipt]:
         with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id::text, investigation_id::text, source_name, source_reliability,
-                       root_origin_id, query_ref, content_sha256, tlp_level,
-                       tainted_untrusted, prompt_injection_hit, raw_payload, collected_at::text
-                FROM evidence_receipts
-                WHERE investigation_id = %s
-                ORDER BY collected_at ASC
-                """,
-                (investigation_id,),
-            )
+            if include_retracted:
+                cur.execute(
+                    """
+                    SELECT id::text, investigation_id::text, source_name, source_reliability,
+                           root_origin_id, query_ref, content_sha256, tlp_level,
+                           tainted_untrusted, prompt_injection_hit, raw_payload, collected_at::text
+                    FROM evidence_receipts
+                    WHERE investigation_id = %s
+                    ORDER BY collected_at ASC
+                    """,
+                    (investigation_id,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT er.id::text, er.investigation_id::text, er.source_name, er.source_reliability,
+                           er.root_origin_id, er.query_ref, er.content_sha256, er.tlp_level,
+                           er.tainted_untrusted, er.prompt_injection_hit, er.raw_payload, er.collected_at::text
+                    FROM evidence_receipts er
+                    LEFT JOIN receipt_retractions rr ON rr.receipt_id = er.id
+                    WHERE er.investigation_id = %s AND rr.receipt_id IS NULL
+                    ORDER BY er.collected_at ASC
+                    """,
+                    (investigation_id,),
+                )
             rows = cur.fetchall()
         return [
             EvidenceReceipt(
@@ -389,6 +407,154 @@ class PostgresDualGraphStore:
                 prompt_injection_hit=bool(r["prompt_injection_hit"]),
                 collected_at=str(r["collected_at"]),
             )
+            for r in rows
+        ]
+
+    def retract_receipt(
+        self,
+        receipt_id: str,
+        reason: str,
+        retracted_by: str = "analyst",
+    ) -> dict[str, Any] | None:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id::text, investigation_id::text, source_name, content_sha256
+                FROM evidence_receipts
+                WHERE id::text = %s OR id::text LIKE %s
+                LIMIT 1
+                """,
+                (receipt_id, f"{receipt_id}%"),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            full_id = str(row["id"])
+            inv_id = str(row["investigation_id"])
+            now = utcnow_iso()
+            cur.execute(
+                """
+                INSERT INTO receipt_retractions (receipt_id, investigation_id, reason, retracted_by, retracted_at)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (receipt_id) DO UPDATE SET
+                    reason = EXCLUDED.reason,
+                    retracted_by = EXCLUDED.retracted_by,
+                    retracted_at = EXCLUDED.retracted_at
+                """,
+                (full_id, inv_id, reason, retracted_by, now),
+            )
+        self.conn.commit()
+        self.append_audit(
+            event_type="evidence_receipt_retracted",
+            actor=retracted_by,
+            payload={
+                "receipt_id": full_id,
+                "source_name": str(row["source_name"]),
+                "content_sha256": str(row["content_sha256"]),
+                "reason": reason,
+            },
+            investigation_id=inv_id,
+        )
+        return {
+            "receipt_id": full_id,
+            "investigation_id": inv_id,
+            "source_name": str(row["source_name"]),
+            "content_sha256": str(row["content_sha256"]),
+            "reason": reason,
+            "retracted_by": retracted_by,
+            "retracted_at": now,
+        }
+
+    def get_retracted_receipts(self, investigation_id: str) -> dict[str, dict[str, str]]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT receipt_id::text, reason, retracted_by, retracted_at::text
+                FROM receipt_retractions
+                WHERE investigation_id = %s
+                """,
+                (investigation_id,),
+            )
+            rows = cur.fetchall()
+        return {
+            str(r["receipt_id"]): {
+                "reason": str(r["reason"]),
+                "retracted_by": str(r["retracted_by"]),
+                "retracted_at": str(r["retracted_at"]),
+            }
+            for r in rows
+        }
+
+    def register_sensitive_value(
+        self,
+        investigation_id: str,
+        value: str,
+        tlp_level: TLPLevel,
+        source_name: str = "sidecar",
+    ) -> None:
+        clean = value.strip().lower()
+        if len(clean) < 4:
+            return
+        rank = {"CLEAR": 0, "GREEN": 1, "AMBER": 2, "AMBER+STRICT": 3, "RED": 4}
+        now = utcnow_iso()
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT tlp_level FROM tlp_sensitive_values WHERE investigation_id = %s AND normalized_value = %s",
+                (investigation_id, clean),
+            )
+            existing = cur.fetchone()
+            if existing and rank.get(str(existing["tlp_level"]), 0) >= rank.get(tlp_level.value, 0):
+                return
+            cur.execute(
+                """
+                INSERT INTO tlp_sensitive_values (investigation_id, normalized_value, tlp_level, source_name, recorded_at)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (investigation_id, normalized_value) DO UPDATE SET
+                    tlp_level = EXCLUDED.tlp_level,
+                    source_name = EXCLUDED.source_name,
+                    recorded_at = EXCLUDED.recorded_at
+                """,
+                (investigation_id, clean, tlp_level.value, source_name, now),
+            )
+        self.conn.commit()
+
+    def list_sensitive_values(
+        self,
+        investigation_id: str | None = None,
+        include_global_red: bool = True,
+    ) -> list[dict[str, str]]:
+        with self.conn.cursor() as cur:
+            if investigation_id and include_global_red:
+                cur.execute(
+                    """
+                    SELECT investigation_id::text, normalized_value, tlp_level, source_name, recorded_at::text
+                    FROM tlp_sensitive_values
+                    WHERE investigation_id = %s OR tlp_level IN ('RED', 'AMBER+STRICT')
+                    """,
+                    (investigation_id,),
+                )
+            elif investigation_id:
+                cur.execute(
+                    """
+                    SELECT investigation_id::text, normalized_value, tlp_level, source_name, recorded_at::text
+                    FROM tlp_sensitive_values
+                    WHERE investigation_id = %s
+                    """,
+                    (investigation_id,),
+                )
+            else:
+                cur.execute(
+                    "SELECT investigation_id::text, normalized_value, tlp_level, source_name, recorded_at::text FROM tlp_sensitive_values"
+                )
+            rows = cur.fetchall()
+        return [
+            {
+                "investigation_id": str(r["investigation_id"]),
+                "normalized_value": str(r["normalized_value"]),
+                "tlp_level": str(r["tlp_level"]),
+                "source_name": str(r["source_name"]),
+                "recorded_at": str(r["recorded_at"]),
+            }
             for r in rows
         ]
 
@@ -615,20 +781,39 @@ class PostgresDualGraphStore:
                         lineage[eid]["receipt_ids"].append(rid)
         return lineage
 
-    def get_investigation_relationships(self, investigation_id: str) -> list[RelationshipRecord]:
+    def get_investigation_relationships(
+        self,
+        investigation_id: str,
+        include_retracted: bool = False,
+    ) -> list[RelationshipRecord]:
         with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT DISTINCT r.id::text, r.source_entity_id::text, r.target_entity_id::text,
-                       r.rel_type, r.confidence, r.admiralty_grade, r.evidence_receipt_id::text,
-                       r.campaign_note, r.attributes, r.observed_at::text
-                FROM relationships r
-                JOIN evidence_receipts er ON er.id = r.evidence_receipt_id
-                WHERE er.investigation_id = %s
-                ORDER BY r.observed_at ASC
-                """,
-                (investigation_id,),
-            )
+            if include_retracted:
+                cur.execute(
+                    """
+                    SELECT DISTINCT r.id::text, r.source_entity_id::text, r.target_entity_id::text,
+                           r.rel_type, r.confidence, r.admiralty_grade, r.evidence_receipt_id::text,
+                           r.campaign_note, r.attributes, r.observed_at::text
+                    FROM relationships r
+                    JOIN evidence_receipts er ON er.id = r.evidence_receipt_id
+                    WHERE er.investigation_id = %s
+                    ORDER BY r.observed_at ASC
+                    """,
+                    (investigation_id,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT DISTINCT r.id::text, r.source_entity_id::text, r.target_entity_id::text,
+                           r.rel_type, r.confidence, r.admiralty_grade, r.evidence_receipt_id::text,
+                           r.campaign_note, r.attributes, r.observed_at::text
+                    FROM relationships r
+                    JOIN evidence_receipts er ON er.id = r.evidence_receipt_id
+                    LEFT JOIN receipt_retractions rr ON rr.receipt_id = er.id
+                    WHERE er.investigation_id = %s AND rr.receipt_id IS NULL
+                    ORDER BY r.observed_at ASC
+                    """,
+                    (investigation_id,),
+                )
             rows = cur.fetchall()
         return [
             RelationshipRecord(
