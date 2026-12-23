@@ -2,6 +2,22 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.2.2] - 2026-12-23
+
+Security & analytical-integrity patch resolving findings surfaced during the `v0.2.1` blind live CTI verification run.
+
+### Security
+- **P0 API-Key Secret Redaction (`src/kermion/engine.py`):** Added `redact_error_secrets()` scrubbing `?key=`, `?api_key=`, `?token=`, `?secret=`, `?auth=`, and `?password=` query parameters inside connector exception strings before persisting to `audit_ledger` or returning `worker_errors` over MCP (preventing plaintext `SHODAN_API_KEY` leakage on network/DNS errors).
+- **Air-Gapped HTML Objective & Goal Defanging (`src/kermion/reporting/html_report.py`):** Defanged raw IPv4s/URLs inside the HTML dossier header `<p class="subtitle"><strong>Objective:</strong>` and `Exploration Lineage` titles (plus LF-consistent file writes on Windows).
+
+### Fixed
+- **Anti-Circular Single-Provider OTX Promotion & Dreamer Echo-Chamber (`connectors/tier1_osint.py`, `reporting/generator.py`, `dreamer.py`):** Removed unilateral OTX self-corroboration so OTX-discovered leads require an independent non-OTX provider (`VT`, `MalwareBazaar`, or `ThreatFox`) before promoting to Confirmed IOCs, and deduplicated Dreamer corroboration by provider family (`source_name`) instead of per-target `otx:<val>` strings.
+- **Monotonic Entity Corroboration (`storage.py`, `storage_pg.py`):** Enforced monotonic `corroborated=True` and `entity_disposition="confirmed_ioc"` merges in both SQLite and PostgreSQL `upsert_entity` so later speculative `hunting_lead` writes can never downgrade already-confirmed IOCs.
+- **Honest Failure Status & Richer MCP Facts (`engine.py`, `mcp_server.py`):** Investigations where 100% of attempted connectors fail now report `status="failed"` instead of `"completed"`; `investigate_indicator` now returns `facts_total` and up to `50` facts.
+
+### Added
+- **SNI-Gated TLS Brand Masquerading Fingerprint (`src/kermion/pivots/data/profiles.json`):** Added `infra_sni_brand_impersonation_vps` requiring both a major-brand TLS certificate CN (`microsoft.com`, `google.com`, etc.) and a multi-tenant commercial VPS hosting org (zero false positives on authentic vendor ASNs).
+
 ## [0.2.1] - 2026-12-23
 
 Hardening release resolving 7 real-world bugs uncovered by live blind Frontier LLM agent dogfooding (`INC-2026-8841`, zero web search, zero LLM API key).

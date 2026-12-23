@@ -1,6 +1,6 @@
 {
   "project": "Kermion (ARTEX for CTI)",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "updated_at": "2026-12-23",
   "epics": [
     {
