@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: kermion
       POSTGRES_PASSWORD: ${KERMION_DB_PASSWORD:-kermion_dev_change_me}
     ports:
-      # Bind strictly to loopback by default (lesson from public ARTEX exposures)
+      # Bind strictly to loopback by default
       - "127.0.0.1:5432:5432"
     volumes:
       - kermion_pgdata:/var/lib/postgresql/data
@@ -19,5 +19,48 @@ services:
       timeout: 5s
       retries: 10
 
+  egress-proxy:
+    build:
+      context: ./go/egress-proxy
+      dockerfile: Dockerfile
+    container_name: kermion-egress-proxy
+    restart: unless-stopped
+    environment:
+      KERMION_PROXY_LISTEN: "0.0.0.0:8088"
+      KERMION_TLP_LEVEL: "${KERMION_TLP_LEVEL:-GREEN}"
+      KERMION_PROXY_TOKEN: "${KERMION_PROXY_TOKEN:-}"
+      KERMION_ALLOW_DOMAINS: "${KERMION_ALLOW_DOMAINS:-internetdb.shodan.io,crt.sh,rdap.arin.net,api.first.org,otx.alienvault.com,www.virustotal.com}"
+      KERMION_AUDIT_LOG: "/var/log/kermion/egress_audit.jsonl"
+    ports:
+      # Exposed on loopback only for local host CLI routing
+      - "127.0.0.1:8088:8088"
+    volumes:
+      - kermion_egress_logs:/var/log/kermion
+
+  kermion:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: kermion-control-plane
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_started
+    environment:
+      KERMION_DATABASE_URL: "postgresql://kermion:${KERMION_DB_PASSWORD:-kermion_dev_change_me}@postgres:5432/kermion"
+      HTTP_PROXY: "http://egress-proxy:8088"
+      HTTPS_PROXY: "http://egress-proxy:8088"
+      NO_PROXY: "postgres,localhost,127.0.0.1"
+      KERMION_RSI_LESSONS: "${KERMION_RSI_LESSONS:-off}"
+    ports:
+      # Host mapping strictly bound to 127.0.0.1 loopback (single-analyst local console)
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - kermion_exports:/app/kermion_exports
+
 volumes:
   kermion_pgdata:
+  kermion_egress_logs:
+  kermion_exports:

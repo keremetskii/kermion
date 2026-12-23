@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS investigation_anchors (
     investigation_id    UUID NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
     exploration_node_id UUID NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
     entity_id           UUID NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    hop_depth           SMALLINT NOT NULL DEFAULT 0,
     explored_connectors JSONB NOT NULL DEFAULT '[]'::jsonb,
     anchored_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (exploration_node_id, entity_id)
@@ -180,7 +181,57 @@ CREATE TABLE IF NOT EXISTS audit_ledger (
     event_type          TEXT NOT NULL,
     actor               TEXT NOT NULL,          -- planner, worker:<name>, policy_gate, analyst_hitl, exporter
     payload             JSONB NOT NULL,
+    payload_canonical   TEXT NOT NULL DEFAULT '{}',
     prev_hash           TEXT NOT NULL,
     entry_hash          TEXT NOT NULL UNIQUE,
-    recorded_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    recorded_at         TEXT NOT NULL
+);
+
+-- -----------------------------------------------------------------------------
+-- 7. EVIDENCE-GATED RSI SHADOW LESSONS & TOOL-FREE DREAMER STAGING (Isolated)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS rsi_lessons (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    lesson_key          TEXT NOT NULL UNIQUE,
+    cue                 TEXT NOT NULL,
+    action              TEXT NOT NULL,
+    domain_tag          TEXT NOT NULL DEFAULT 'general_cti',
+    status              TEXT NOT NULL DEFAULT 'active',
+    support_count       INTEGER NOT NULL DEFAULT 1,
+    helpful_count       INTEGER NOT NULL DEFAULT 0,
+    harmful_count       INTEGER NOT NULL DEFAULT 0,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    retired_at          TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS rsi_lesson_evidence (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    lesson_id           UUID NOT NULL REFERENCES rsi_lessons(id) ON DELETE CASCADE,
+    investigation_id    UUID NOT NULL,
+    evidence_receipt_id UUID NOT NULL REFERENCES evidence_receipts(id),
+    receipt_sha256      TEXT NOT NULL,
+    recorded_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    withdrawn_at        TIMESTAMPTZ,
+    UNIQUE (lesson_id, evidence_receipt_id)
+);
+
+CREATE TABLE IF NOT EXISTS rsi_lesson_usage (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    lesson_id           UUID NOT NULL REFERENCES rsi_lessons(id) ON DELETE CASCADE,
+    investigation_id    UUID NOT NULL,
+    mode                TEXT NOT NULL,
+    prompt_block_sha256 TEXT NOT NULL,
+    outcome             TEXT NOT NULL DEFAULT 'observed',
+    used_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS dreamer_batches (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    investigation_id    UUID NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    mode                TEXT NOT NULL,
+    origin              TEXT NOT NULL DEFAULT 'dreamer',
+    prompt_nonce        TEXT NOT NULL,
+    proposals           JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

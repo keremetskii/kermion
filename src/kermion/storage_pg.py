@@ -1,8 +1,9 @@
-"""PostgreSQL 16 Dual-Graph Storage Adapter (`psycopg` v3).
+"""PostgreSQL 16 Dual-Graph Storage Adapter (`psycopg` v3) — Full Parity with SQLite `DualGraphStore`.
 
-Provides production PostgreSQL 16 persistence parity with `DualGraphStore` (SQLite),
-leveraging `JSONB`, `UUID`, `TIMESTAMPTZ`, and native `CIDR` GiST index lookups from
-`sql/schema_postgres.sql`.
+Implements 100% of `DualGraphStore`'s public Dual-Graph, Active-SLAM frontier,
+lineage, Silent Overlap, and SHA-256 hash-chained audit ledger contract against
+PostgreSQL 16 (`sql/schema_postgres.sql`), leveraging native `JSONB`, `UUID`,
+`TIMESTAMPTZ`, and `CIDR` GiST index lookups.
 """
 
 from __future__ import annotations
@@ -16,35 +17,64 @@ from .models import (
     EntityRecord,
     EntityType,
     EvidenceReceipt,
+    ExplorationNode,
+    ExplorationNodeType,
     HygieneAction,
     Investigation,
+    NodeStatus,
     PAPMode,
+    RelationshipRecord,
+    RelationshipType,
     TLPLevel,
+    new_id,
     normalize_entity_value,
     utcnow_iso,
 )
-from .storage import GENESIS_HASH
+from .storage import DualGraphStore, GENESIS_HASH, SilentOverlap
 
 
 SCHEMA_SQL_PATH = Path(__file__).resolve().parent.parent.parent / "sql" / "schema_postgres.sql"
 
 
+def _as_json_obj(val: Any) -> Any:
+    if isinstance(val, (dict, list)):
+        return val
+    if isinstance(val, str):
+        return json.loads(val)
+    return {}
+
+
+def open_dual_graph_store(uri_or_path: str | Path = ":memory:") -> DualGraphStore | "PostgresDualGraphStore":
+    """Open either PostgreSQL 16 (`postgresql://` / `postgres://`) or local SQLite DualGraphStore."""
+    raw = str(uri_or_path).strip()
+    if raw.startswith(("postgresql://", "postgres://")):
+        return PostgresDualGraphStore(dsn=raw)
+    return DualGraphStore(raw)
+
+
 class PostgresDualGraphStore:
-    """Production PostgreSQL 16 Dual-Graph backend using psycopg3."""
+    """Production PostgreSQL 16 Dual-Graph backend with full `DualGraphStore` contract parity."""
 
-    def __init__(self, dsn: str, auto_migrate: bool = True) -> None:
-        try:
-            import psycopg  # type: ignore
-            from psycopg.rows import dict_row  # type: ignore
-        except ImportError as exc:
-            raise RuntimeError(
-                "PostgreSQL backend requires optional dependency: `pip install 'psycopg[binary]>=3.2'`."
-            ) from exc
-
+    def __init__(
+        self,
+        dsn: str = "",
+        auto_migrate: bool = True,
+        conn: Any | None = None,
+    ) -> None:
         self.dsn = dsn
-        self.conn = psycopg.connect(dsn, row_factory=dict_row, autocommit=False)
-        if auto_migrate and SCHEMA_SQL_PATH.exists():
-            self.apply_migrations()
+        if conn is not None:
+            self.conn = conn
+        else:
+            try:
+                import psycopg  # type: ignore
+                from psycopg.rows import dict_row  # type: ignore
+            except ImportError as exc:
+                raise RuntimeError(
+                    "PostgreSQL backend requires optional dependency: `pip install 'psycopg[binary]>=3.2'`."
+                ) from exc
+            self.conn = psycopg.connect(dsn, row_factory=dict_row, autocommit=False)
+            if auto_migrate and SCHEMA_SQL_PATH.exists():
+                self.apply_migrations()
 
     def apply_migrations(self) -> None:
         sql = SCHEMA_SQL_PATH.read_text(encoding="utf-8")
@@ -55,6 +85,9 @@ class PostgresDualGraphStore:
     def close(self) -> None:
         self.conn.close()
 
+    # ------------------------------------------------------------------
+    # Investigations
+    # ------------------------------------------------------------------
     def create_investigation(
         self,
         title: str,
@@ -67,20 +100,35 @@ class PostgresDualGraphStore:
         max_intents: int = 40,
     ) -> Investigation:
         norm_seed = normalize_entity_value(seed_type, seed_value)
+        inv_id = new_id()
+        now = utcnow_iso()
         with self.conn.cursor() as cur:
             cur.execute(
                 """
                 INSERT INTO investigations
-                    (title, objective, seed_type, seed_value, tlp_level, pap_mode, max_hops, max_intents)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    (id, title, objective, seed_type, seed_value, tlp_level, pap_mode,
+                     status, max_hops, max_intents, intents_executed, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, 'running', %s, %s, 0, %s, %s)
                 RETURNING id::text, created_at::text, updated_at::text
                 """,
-                (title, objective, seed_type.value, norm_seed, tlp_level.value, pap_mode.value, max_hops, max_intents),
+                (
+                    inv_id,
+                    title,
+                    objective,
+                    seed_type.value,
+                    norm_seed,
+                    tlp_level.value,
+                    pap_mode.value,
+                    max_hops,
+                    max_intents,
+                    now,
+                    now,
+                ),
             )
             row = cur.fetchone()
         self.conn.commit()
         inv = Investigation(
-            id=row["id"],
+            id=str(row["id"]) if row else inv_id,
             title=title,
             objective=objective,
             seed_type=seed_type,
@@ -90,11 +138,88 @@ class PostgresDualGraphStore:
             status="running",
             max_hops=max_hops,
             max_intents=max_intents,
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
+            intents_executed=0,
+            created_at=str(row["created_at"]) if row else now,
+            updated_at=str(row["updated_at"]) if row else now,
         )
-        self.append_audit("investigation_created", "main_coordinator", {"title": title, "seed": norm_seed}, inv.id)
+        self.append_audit(
+            event_type="investigation_created",
+            actor="main_coordinator",
+            payload={"title": inv.title, "seed": f"{inv.seed_type.value}:{inv.seed_value}", "tlp": inv.tlp_level.value},
+            investigation_id=inv.id,
+        )
         return inv
+
+    def get_investigation(self, investigation_id: str) -> Investigation | None:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id::text, title, objective, seed_type, seed_value, tlp_level, pap_mode,
+                       status, max_hops, max_intents, intents_executed,
+                       created_at::text, updated_at::text
+                FROM investigations
+                WHERE id = %s
+                """,
+                (investigation_id,),
+            )
+            row = cur.fetchone()
+        if not row:
+            return None
+        return Investigation(
+            id=str(row["id"]),
+            title=str(row["title"]),
+            objective=str(row["objective"]),
+            seed_type=EntityType(row["seed_type"]),
+            seed_value=str(row["seed_value"]),
+            tlp_level=TLPLevel(row["tlp_level"]),
+            pap_mode=PAPMode(row["pap_mode"]),
+            status=str(row["status"]),
+            max_hops=int(row["max_hops"]),
+            max_intents=int(row["max_intents"]),
+            intents_executed=int(row["intents_executed"]),
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+        )
+
+    def update_investigation_status(
+        self,
+        investigation_id: str,
+        status: str,
+        intents_executed: int | None = None,
+    ) -> None:
+        now = utcnow_iso()
+        with self.conn.cursor() as cur:
+            if intents_executed is not None:
+                cur.execute(
+                    "UPDATE investigations SET status = %s, intents_executed = %s, updated_at = %s WHERE id = %s",
+                    (status, intents_executed, now, investigation_id),
+                )
+            else:
+                cur.execute(
+                    "UPDATE investigations SET status = %s, updated_at = %s WHERE id = %s",
+                    (status, now, investigation_id),
+                )
+        self.conn.commit()
+
+    # ------------------------------------------------------------------
+    # Threat Reality Graph (Global Entities & Provenance-Bound Edges)
+    # ------------------------------------------------------------------
+    def _row_to_entity(self, row: dict[str, Any]) -> EntityRecord:
+        return EntityRecord(
+            id=str(row["id"]),
+            entity_type=EntityType(row["entity_type"]),
+            canonical_value=str(row["canonical_value"]),
+            display_label=str(row["display_label"]),
+            tlp_level=TLPLevel(row["tlp_level"]),
+            pivot_quality_score=int(row["pivot_quality_score"]),
+            hygiene_status=HygieneAction(row["hygiene_status"]),
+            hygiene_reason=row.get("hygiene_reason"),
+            attributes=dict(_as_json_obj(row.get("attributes")) or {}),
+            valid_from=str(row["valid_from"]),
+            valid_to=str(row["valid_to"]) if row.get("valid_to") is not None else None,
+            first_observed_at=str(row["first_observed_at"]),
+            last_observed_at=str(row["last_observed_at"]),
+        )
 
     def upsert_entity(
         self,
@@ -108,22 +233,27 @@ class PostgresDualGraphStore:
     ) -> EntityRecord:
         norm = normalize_entity_value(entity_type, value)
         attrs = attributes or {}
+        now = utcnow_iso()
         with self.conn.cursor() as cur:
             cur.execute(
                 """
                 INSERT INTO entities
-                    (entity_type, canonical_value, display_label, tlp_level,
-                     pivot_quality_score, hygiene_status, hygiene_reason, attributes)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                    (id, entity_type, canonical_value, display_label, tlp_level,
+                     pivot_quality_score, hygiene_status, hygiene_reason, attributes,
+                     valid_from, first_observed_at, last_observed_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
                 ON CONFLICT (entity_type, canonical_value) DO UPDATE SET
                     pivot_quality_score = EXCLUDED.pivot_quality_score,
                     hygiene_status = EXCLUDED.hygiene_status,
                     hygiene_reason = COALESCE(EXCLUDED.hygiene_reason, entities.hygiene_reason),
                     attributes = entities.attributes || EXCLUDED.attributes,
-                    last_observed_at = NOW()
-                RETURNING id::text, attributes, valid_from::text, first_observed_at::text, last_observed_at::text
+                    last_observed_at = EXCLUDED.last_observed_at
+                RETURNING id::text, entity_type, canonical_value, display_label, tlp_level,
+                          pivot_quality_score, hygiene_status, hygiene_reason, attributes,
+                          valid_from::text, valid_to::text, first_observed_at::text, last_observed_at::text
                 """,
                 (
+                    new_id(),
                     entity_type.value,
                     norm,
                     norm,
@@ -131,28 +261,475 @@ class PostgresDualGraphStore:
                     pivot_quality_score,
                     hygiene_status.value,
                     hygiene_reason,
-                    json.dumps(attrs),
+                    json.dumps(attrs, sort_keys=True),
+                    now,
+                    now,
+                    now,
                 ),
             )
             row = cur.fetchone()
         self.conn.commit()
-        return EntityRecord(
-            id=row["id"],
-            entity_type=entity_type,
-            canonical_value=norm,
-            display_label=norm,
-            tlp_level=tlp_level,
-            pivot_quality_score=pivot_quality_score,
-            hygiene_status=hygiene_status,
-            hygiene_reason=hygiene_reason,
-            attributes=dict(row["attributes"] or {}),
-            valid_from=row["valid_from"],
-            first_observed_at=row["first_observed_at"],
-            last_observed_at=row["last_observed_at"],
+        return self._row_to_entity(row)
+
+    def add_relationship(
+        self,
+        source_entity_id: str,
+        target_entity_id: str,
+        rel_type: RelationshipType,
+        evidence_receipt_id: str,
+        confidence: int = 75,
+        admiralty_grade: str = "B2",
+        campaign_note: str | None = None,
+        attributes: dict[str, Any] | None = None,
+    ) -> RelationshipRecord:
+        rec = RelationshipRecord(
+            id=new_id(),
+            source_entity_id=source_entity_id,
+            target_entity_id=target_entity_id,
+            rel_type=rel_type,
+            evidence_receipt_id=evidence_receipt_id,
+            confidence=confidence,
+            admiralty_grade=admiralty_grade,
+            campaign_note=campaign_note,
+            attributes=attributes or {},
         )
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO relationships
+                    (id, source_entity_id, target_entity_id, rel_type, confidence,
+                     admiralty_grade, evidence_receipt_id, campaign_note, attributes, observed_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                ON CONFLICT (source_entity_id, target_entity_id, rel_type, evidence_receipt_id) DO NOTHING
+                """,
+                (
+                    rec.id,
+                    rec.source_entity_id,
+                    rec.target_entity_id,
+                    rec.rel_type.value,
+                    rec.confidence,
+                    rec.admiralty_grade,
+                    rec.evidence_receipt_id,
+                    rec.campaign_note,
+                    json.dumps(rec.attributes, sort_keys=True),
+                    rec.observed_at,
+                ),
+            )
+        self.conn.commit()
+        return rec
+
+    # ------------------------------------------------------------------
+    # Evidence Receipts
+    # ------------------------------------------------------------------
+    def save_receipt(self, receipt: EvidenceReceipt) -> EvidenceReceipt:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO evidence_receipts
+                    (id, investigation_id, source_name, source_reliability, root_origin_id,
+                     query_ref, content_sha256, tlp_level, tainted_untrusted,
+                     prompt_injection_hit, raw_payload, collected_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                """,
+                (
+                    receipt.id,
+                    receipt.investigation_id,
+                    receipt.source_name,
+                    receipt.source_reliability,
+                    receipt.root_origin_id,
+                    receipt.query_ref,
+                    receipt.content_sha256,
+                    receipt.tlp_level.value,
+                    bool(receipt.tainted_untrusted),
+                    bool(receipt.prompt_injection_hit),
+                    json.dumps(receipt.raw_payload, sort_keys=True, ensure_ascii=False),
+                    receipt.collected_at,
+                ),
+            )
+        self.conn.commit()
+        return receipt
+
+    def get_investigation_receipts(self, investigation_id: str) -> list[EvidenceReceipt]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id::text, investigation_id::text, source_name, source_reliability,
+                       root_origin_id, query_ref, content_sha256, tlp_level,
+                       tainted_untrusted, prompt_injection_hit, raw_payload, collected_at::text
+                FROM evidence_receipts
+                WHERE investigation_id = %s
+                ORDER BY collected_at ASC
+                """,
+                (investigation_id,),
+            )
+            rows = cur.fetchall()
+        return [
+            EvidenceReceipt(
+                id=str(r["id"]),
+                investigation_id=str(r["investigation_id"]),
+                source_name=str(r["source_name"]),
+                source_reliability=str(r["source_reliability"]).strip(),
+                root_origin_id=str(r["root_origin_id"]),
+                query_ref=str(r["query_ref"]),
+                content_sha256=str(r["content_sha256"]),
+                raw_payload=_as_json_obj(r["raw_payload"]),
+                tlp_level=TLPLevel(r["tlp_level"]),
+                tainted_untrusted=bool(r["tainted_untrusted"]),
+                prompt_injection_hit=bool(r["prompt_injection_hit"]),
+                collected_at=str(r["collected_at"]),
+            )
+            for r in rows
+        ]
+
+    # ------------------------------------------------------------------
+    # Exploration Graph & Anchors
+    # ------------------------------------------------------------------
+    def add_exploration_node(
+        self,
+        investigation_id: str,
+        node_type: ExplorationNodeType,
+        title: str,
+        status: NodeStatus = NodeStatus.PENDING,
+        priority: int = 50,
+        hop_depth: int = 0,
+        content: dict[str, Any] | None = None,
+        admiralty_grade: str | None = None,
+        icd203_likelihood: str | None = None,
+        analytic_confidence: str | None = None,
+        evidence_receipt_id: str | None = None,
+    ) -> ExplorationNode:
+        now = utcnow_iso()
+        node = ExplorationNode(
+            id=new_id(),
+            investigation_id=investigation_id,
+            node_type=node_type,
+            title=title,
+            status=status,
+            priority=priority,
+            hop_depth=hop_depth,
+            content=content or {},
+            admiralty_grade=admiralty_grade,
+            icd203_likelihood=icd203_likelihood,
+            analytic_confidence=analytic_confidence,
+            evidence_receipt_id=evidence_receipt_id,
+            created_at=now,
+            updated_at=now,
+        )
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO exploration_nodes
+                    (id, investigation_id, node_type, status, priority, hop_depth, title,
+                     content, admiralty_grade, icd203_likelihood, analytic_confidence,
+                     evidence_receipt_id, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    node.id,
+                    node.investigation_id,
+                    node.node_type.value,
+                    node.status.value,
+                    node.priority,
+                    node.hop_depth,
+                    node.title,
+                    json.dumps(node.content, sort_keys=True),
+                    node.admiralty_grade,
+                    node.icd203_likelihood,
+                    node.analytic_confidence,
+                    node.evidence_receipt_id,
+                    node.created_at,
+                    node.updated_at,
+                ),
+            )
+        self.conn.commit()
+        return node
+
+    def add_exploration_edge(
+        self,
+        investigation_id: str,
+        from_node_id: str,
+        to_node_id: str,
+        edge_type: str,
+    ) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO exploration_edges (id, investigation_id, from_node_id, to_node_id, edge_type, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (new_id(), investigation_id, from_node_id, to_node_id, edge_type, utcnow_iso()),
+            )
+        self.conn.commit()
+
+    def anchor_entity(
+        self,
+        investigation_id: str,
+        exploration_node_id: str,
+        entity_id: str,
+        hop_depth: int = 0,
+    ) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO investigation_anchors
+                    (investigation_id, exploration_node_id, entity_id, hop_depth, explored_connectors, anchored_at)
+                VALUES (%s, %s, %s, %s, '[]'::jsonb, %s)
+                ON CONFLICT (exploration_node_id, entity_id) DO NOTHING
+                """,
+                (investigation_id, exploration_node_id, entity_id, hop_depth, utcnow_iso()),
+            )
+        self.conn.commit()
+
+    def mark_connector_explored(
+        self,
+        investigation_id: str,
+        entity_id: str,
+        connector_name: str,
+    ) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT exploration_node_id::text, explored_connectors
+                FROM investigation_anchors
+                WHERE investigation_id = %s AND entity_id = %s
+                """,
+                (investigation_id, entity_id),
+            )
+            rows = cur.fetchall()
+            for row in rows:
+                explored = set(_as_json_obj(row["explored_connectors"]) or [])
+                explored.add(connector_name)
+                cur.execute(
+                    """
+                    UPDATE investigation_anchors
+                    SET explored_connectors = %s::jsonb
+                    WHERE exploration_node_id = %s AND entity_id = %s
+                    """,
+                    (json.dumps(sorted(explored)), row["exploration_node_id"], entity_id),
+                )
+        self.conn.commit()
+
+    def get_active_slam_frontier(
+        self,
+        investigation_id: str,
+        max_hops: int,
+    ) -> list[tuple[EntityRecord, int, set[str]]]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT e.id::text, e.entity_type, e.canonical_value, e.display_label,
+                       e.tlp_level, e.pivot_quality_score, e.hygiene_status, e.hygiene_reason,
+                       e.attributes, e.valid_from::text, e.valid_to::text,
+                       e.first_observed_at::text, e.last_observed_at::text,
+                       MIN(a.hop_depth) AS min_hop,
+                       JSONB_AGG(a.explored_connectors) AS explored_blobs
+                FROM entities e
+                JOIN investigation_anchors a ON a.entity_id = e.id
+                WHERE a.investigation_id = %s
+                  AND a.hop_depth <= %s
+                GROUP BY e.id
+                ORDER BY min_hop ASC, e.pivot_quality_score DESC
+                """,
+                (investigation_id, max_hops),
+            )
+            rows = cur.fetchall()
+
+        frontier: list[tuple[EntityRecord, int, set[str]]] = []
+        for row in rows:
+            explored: set[str] = set()
+            blobs = _as_json_obj(row.get("explored_blobs")) or []
+            for b in blobs:
+                if isinstance(b, list):
+                    explored.update(str(x) for x in b)
+                elif isinstance(b, str):
+                    explored.update(json.loads(b))
+            frontier.append((self._row_to_entity(row), int(row["min_hop"]), explored))
+        return frontier
+
+    def get_investigation_entities(self, investigation_id: str) -> list[EntityRecord]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT e.id::text, e.entity_type, e.canonical_value, e.display_label,
+                       e.tlp_level, e.pivot_quality_score, e.hygiene_status, e.hygiene_reason,
+                       e.attributes, e.valid_from::text, e.valid_to::text,
+                       e.first_observed_at::text, e.last_observed_at::text
+                FROM entities e
+                JOIN investigation_anchors a ON a.entity_id = e.id
+                WHERE a.investigation_id = %s
+                ORDER BY e.entity_type, e.canonical_value
+                """,
+                (investigation_id,),
+            )
+            rows = cur.fetchall()
+        return [self._row_to_entity(r) for r in rows]
+
+    def get_entity_fact_lineage(
+        self,
+        investigation_id: str,
+    ) -> dict[str, dict[str, Any]]:
+        lineage: dict[str, dict[str, Any]] = {}
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT entity_id::text, exploration_node_id::text, hop_depth
+                FROM investigation_anchors
+                WHERE investigation_id = %s
+                ORDER BY hop_depth ASC, anchored_at ASC
+                """,
+                (investigation_id,),
+            )
+            for r in cur.fetchall():
+                eid = str(r["entity_id"])
+                entry = lineage.setdefault(eid, {"min_hop": int(r["hop_depth"]), "node_ids": [], "receipt_ids": []})
+                entry["min_hop"] = min(entry["min_hop"], int(r["hop_depth"]))
+                nid = str(r["exploration_node_id"])
+                if nid not in entry["node_ids"]:
+                    entry["node_ids"].append(nid)
+
+            cur.execute(
+                """
+                SELECT r.source_entity_id::text, r.target_entity_id::text, r.evidence_receipt_id::text
+                FROM relationships r
+                JOIN evidence_receipts er ON er.id = r.evidence_receipt_id
+                WHERE er.investigation_id = %s
+                ORDER BY r.observed_at ASC
+                """,
+                (investigation_id,),
+            )
+            for r in cur.fetchall():
+                rid = str(r["evidence_receipt_id"])
+                for eid in (str(r["source_entity_id"]), str(r["target_entity_id"])):
+                    if eid in lineage and rid not in lineage[eid]["receipt_ids"]:
+                        lineage[eid]["receipt_ids"].append(rid)
+        return lineage
+
+    def get_investigation_relationships(self, investigation_id: str) -> list[RelationshipRecord]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT r.id::text, r.source_entity_id::text, r.target_entity_id::text,
+                       r.rel_type, r.confidence, r.admiralty_grade, r.evidence_receipt_id::text,
+                       r.campaign_note, r.attributes, r.observed_at::text
+                FROM relationships r
+                JOIN evidence_receipts er ON er.id = r.evidence_receipt_id
+                WHERE er.investigation_id = %s
+                ORDER BY r.observed_at ASC
+                """,
+                (investigation_id,),
+            )
+            rows = cur.fetchall()
+        return [
+            RelationshipRecord(
+                id=str(r["id"]),
+                source_entity_id=str(r["source_entity_id"]),
+                target_entity_id=str(r["target_entity_id"]),
+                rel_type=RelationshipType(r["rel_type"]),
+                evidence_receipt_id=str(r["evidence_receipt_id"]),
+                confidence=int(r["confidence"]),
+                admiralty_grade=str(r["admiralty_grade"]),
+                campaign_note=r.get("campaign_note"),
+                attributes=dict(_as_json_obj(r.get("attributes")) or {}),
+                observed_at=str(r["observed_at"]),
+            )
+            for r in rows
+        ]
+
+    def get_exploration_nodes(
+        self,
+        investigation_id: str,
+        node_type: ExplorationNodeType | None = None,
+    ) -> list[ExplorationNode]:
+        with self.conn.cursor() as cur:
+            if node_type:
+                cur.execute(
+                    """
+                    SELECT id::text, investigation_id::text, node_type, status, priority, hop_depth,
+                           title, content, admiralty_grade, icd203_likelihood, analytic_confidence,
+                           evidence_receipt_id::text, created_at::text, updated_at::text
+                    FROM exploration_nodes
+                    WHERE investigation_id = %s AND node_type = %s
+                    ORDER BY created_at ASC
+                    """,
+                    (investigation_id, node_type.value),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT id::text, investigation_id::text, node_type, status, priority, hop_depth,
+                           title, content, admiralty_grade, icd203_likelihood, analytic_confidence,
+                           evidence_receipt_id::text, created_at::text, updated_at::text
+                    FROM exploration_nodes
+                    WHERE investigation_id = %s
+                    ORDER BY created_at ASC
+                    """,
+                    (investigation_id,),
+                )
+            rows = cur.fetchall()
+        return [
+            ExplorationNode(
+                id=str(r["id"]),
+                investigation_id=str(r["investigation_id"]),
+                node_type=ExplorationNodeType(r["node_type"]),
+                title=str(r["title"]),
+                status=NodeStatus(r["status"]),
+                priority=int(r["priority"]),
+                hop_depth=int(r["hop_depth"]),
+                content=dict(_as_json_obj(r.get("content")) or {}),
+                admiralty_grade=r.get("admiralty_grade"),
+                icd203_likelihood=r.get("icd203_likelihood"),
+                analytic_confidence=r.get("analytic_confidence"),
+                evidence_receipt_id=str(r["evidence_receipt_id"]) if r.get("evidence_receipt_id") else None,
+                created_at=str(r["created_at"]),
+                updated_at=str(r["updated_at"]),
+            )
+            for r in rows
+        ]
+
+    # ------------------------------------------------------------------
+    # Cross-Campaign Silent Overlaps & Fast GiST CIDR Lookup
+    # ------------------------------------------------------------------
+    def find_silent_overlaps(
+        self,
+        investigation_id: str,
+        min_pivot_quality: int = 70,
+    ) -> list[SilentOverlap]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT e.id::text, e.entity_type, e.canonical_value, e.display_label,
+                       e.tlp_level, e.pivot_quality_score, e.hygiene_status, e.hygiene_reason,
+                       e.attributes, e.valid_from::text, e.valid_to::text,
+                       e.first_observed_at::text, e.last_observed_at::text,
+                       ARRAY_AGG(DISTINCT other.investigation_id::text) AS other_inv_ids,
+                       ARRAY_AGG(DISTINCT inv.title) AS other_titles
+                FROM entities e
+                JOIN investigation_anchors cur_a
+                  ON cur_a.entity_id = e.id AND cur_a.investigation_id = %s
+                JOIN investigation_anchors other
+                  ON other.entity_id = e.id AND other.investigation_id != %s
+                JOIN investigations inv
+                  ON inv.id = other.investigation_id
+                WHERE e.hygiene_status = 'allow'
+                  AND e.pivot_quality_score >= %s
+                GROUP BY e.id
+                ORDER BY e.pivot_quality_score DESC
+                """,
+                (investigation_id, investigation_id, min_pivot_quality),
+            )
+            rows = cur.fetchall()
+        return [
+            SilentOverlap(
+                entity=self._row_to_entity(row),
+                current_investigation_id=investigation_id,
+                overlapping_investigation_ids=list(row["other_inv_ids"] or []),
+                overlapping_titles=list(row["other_titles"] or []),
+            )
+            for row in rows
+        ]
 
     def lookup_hygiene_cidr(self, ip_str: str) -> dict[str, Any] | None:
-        """Fast PostgreSQL `inet << cidr` GiST lookup against `pivot_hygiene_cidrs`."""
+        """Fast PostgreSQL `inet <<= cidr` GiST lookup against `pivot_hygiene_cidrs`."""
         with self.conn.cursor() as cur:
             cur.execute(
                 "SELECT network::text, category, action, source_list FROM pivot_hygiene_cidrs WHERE %s::inet <<= network LIMIT 1",
@@ -161,6 +738,9 @@ class PostgresDualGraphStore:
             row = cur.fetchone()
         return dict(row) if row else None
 
+    # ------------------------------------------------------------------
+    # Tamper-Evident SHA-256 Hash-Chained Audit Ledger
+    # ------------------------------------------------------------------
     def append_audit(
         self,
         event_type: str,
@@ -171,17 +751,45 @@ class PostgresDualGraphStore:
         with self.conn.cursor() as cur:
             cur.execute("SELECT entry_hash FROM audit_ledger ORDER BY seq DESC LIMIT 1")
             last = cur.fetchone()
-            prev_hash = last["entry_hash"] if last else GENESIS_HASH
+            prev_hash = str(last["entry_hash"]) if last else GENESIS_HASH
             recorded_at = utcnow_iso()
             payload_json = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
             preimage = f"{prev_hash}|{investigation_id or ''}|{event_type}|{actor}|{payload_json}|{recorded_at}"
             entry_hash = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
             cur.execute(
                 """
-                INSERT INTO audit_ledger (investigation_id, event_type, actor, payload, prev_hash, entry_hash, recorded_at)
-                VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s)
+                INSERT INTO audit_ledger
+                    (investigation_id, event_type, actor, payload, payload_canonical, prev_hash, entry_hash, recorded_at)
+                VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s, %s)
                 """,
-                (investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at),
+                (investigation_id, event_type, actor, payload_json, payload_json, prev_hash, entry_hash, recorded_at),
             )
         self.conn.commit()
         return entry_hash
+
+    def verify_audit_chain(self) -> tuple[bool, int, str]:
+        """Cryptographically verify the entire append-only SHA-256 audit hash chain."""
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT seq, investigation_id::text, event_type, actor,
+                       payload, payload_canonical, prev_hash, entry_hash, recorded_at::text
+                FROM audit_ledger
+                ORDER BY seq ASC
+                """
+            )
+            rows = cur.fetchall()
+        expected_prev = GENESIS_HASH
+        for row in rows:
+            if str(row["prev_hash"]) != expected_prev:
+                return False, len(rows), f"Broken prev_hash link at seq={row['seq']}."
+            canon = row.get("payload_canonical")
+            if not canon:
+                canon = json.dumps(_as_json_obj(row["payload"]), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            inv_str = row.get("investigation_id") or ""
+            preimage = f"{row['prev_hash']}|{inv_str}|{row['event_type']}|{row['actor']}|{canon}|{row['recorded_at']}"
+            recomputed = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+            if recomputed != str(row["entry_hash"]):
+                return False, len(rows), f"Tampered payload/hash detected at seq={row['seq']}!"
+            expected_prev = str(row["entry_hash"])
+        return True, len(rows), f"Audit ledger verified intact ({len(rows)} hash-chained entries)."

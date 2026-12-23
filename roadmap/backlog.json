@@ -118,12 +118,12 @@
     {
       "id": "CF-006",
       "epic": "E01",
-      "title": "PostgreSQL 16 async adapter (psycopg3) + migrations parity with SQLite (partial adapter; full engine parity in progress)",
+      "title": "PostgreSQL 16 full DualGraphStore parity adapter (psycopg3) + unified 3-service Docker Compose stack (Postgres 16 + Go Egress Proxy + Kermion)",
       "phase": "MVP v0.1",
-      "status": "in_progress",
+      "status": "done",
       "priority": "P0",
       "data_mode": "Local",
-      "module": "src/kermion/storage_pg.py"
+      "module": "src/kermion/storage_pg.py + docker-compose.yml"
     },
     {
       "id": "CF-007",
