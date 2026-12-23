@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/license-Apache--2.0-58a6ff?style=flat-square" alt="Apache-2.0 License" />
   <img src="https://img.shields.io/badge/python-3.11%2B-6366f1?style=flat-square" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/go-1.22%20egress%20proxy-00add8?style=flat-square" alt="Go 1.22 Egress Proxy" />
-  <img src="https://img.shields.io/badge/MCP-28%20tools%20(BYO--MCP%20Sidecar)-a855f7?style=flat-square" alt="MCP v2 Sidecar Server" />
+  <img src="https://img.shields.io/badge/MCP-29%20tools%20(BYO--MCP%20Sidecar)-a855f7?style=flat-square" alt="MCP v2 Sidecar Server" />
   <img src="https://img.shields.io/badge/default-PAP%3APASSIVE__ONLY-3fb950?style=flat-square" alt="Passive Only" />
 </p>
 
@@ -78,7 +78,7 @@ Most "AI Threat Intelligence agents" fail in real SOC and CTI workflows for four
 
 Already using **Claude Code Enterprise**, **Google Gemini CLI**, or **Cursor** alongside your organization's commercial or internal MCP servers (**GTIG/VirusTotal Enterprise, Splunk/BigQuery/Sentinel SIEM, CrowdStrike/Defender EDR, Recorded Future**)? You do **not** need any separate LLM or OSINT API keys.
 
-Run Kermion in **`--sidecar-only`** mode (`28` deterministic CTI tools + `5` structured analyst prompts, zero outbound network calls) under a hard `--tlp-max` ceiling—your host frontier model queries *your* commercial MCPs while Kermion acts as the deterministic cognitive & security harness: minting immutable SHA-256 receipts (`record_evidence`), blocking cross-MCP TLP/RFC1918 exfiltration (`check_egress_guard`), enforcing Pivot Hygiene, performing non-monotonic Belief Revision (`retract_evidence`), scoring Richards Heuer ACH, fingerprinting C2/SNI-masquerading infrastructure, linting ICD 203 prose, and exporting self-verifying ZIP bundles:
+Run Kermion in **`--sidecar-only`** mode (`29` deterministic CTI tools + `5` structured analyst prompts, zero outbound network calls) under a hard `--tlp-max` ceiling—your host frontier model queries *your* commercial MCPs while Kermion acts as the deterministic cognitive & security harness: minting immutable SHA-256 receipts (`record_evidence`), blocking cross-MCP TLP/RFC1918 exfiltration (`check_egress_guard`), enforcing Pivot Hygiene, performing non-monotonic Belief Revision (`retract_evidence`), scoring Richards Heuer ACH, fingerprinting C2/SNI-masquerading infrastructure, detecting multi-turn/sharded AI misuse (`analyze_misuse_trajectory`), linting ICD 203 prose, and exporting self-verifying ZIP bundles:
 
 ```json
 {
@@ -99,14 +99,14 @@ Run Kermion in **`--sidecar-only`** mode (`28` deterministic CTI tools + `5` str
 *(Want Kermion to also run built-in keyless/free passive OSINT connectors when no commercial MCPs are connected? Swap `--sidecar-only` for `--live-connectors`.)*
 
 <details>
-<summary><b>All 28 Built-In MCP Tools</b> (click to expand)</summary>
+<summary><b>All 29 Built-In MCP Tools</b> (click to expand)</summary>
 
 | Category | MCP Tools |
 | :--- | :--- |
 | **Bring-Your-Own-MCP Sidecar & Belief Revision** | `open_investigation`, `record_evidence`, `check_egress_guard`, `retract_evidence`, `get_factsheet` |
 | **Investigation & Dual-Graph** | `investigate_indicator`, `ingest_advisory_text`, `check_pivot_hygiene`, `fingerprint_infrastructure`, `list_investigations`, `search_intel_graph`, `get_entity_details`, `find_silent_overlaps`, `get_verified_receipts`, `get_receipt_detail`, `verify_audit_ledger` |
 | **Hypothesis Reasoning & Deliverables** | `propose_hypothesis_driven_step`, `evaluate_ach_matrix`, `evaluate_framework`, `lint_cti_draft`, `export_investigation_artifacts`, `export_evidence_bundle`, `dreamer_reflect` |
-| **Frontier AI Defense, ML & Triage** | `hunt_ai_telemetry_parquet`, `scan_agent_trace`, `cluster_campaigns`, `triage_security_artifact` (`alias \| ssvc \| fake_poc`), `knowledge_lookup` |
+| **Frontier AI Defense, ML & Triage** | `analyze_misuse_trajectory`, `hunt_ai_telemetry_parquet`, `scan_agent_trace`, `cluster_campaigns`, `triage_security_artifact` (`alias \| ssvc \| fake_poc`), `knowledge_lookup` |
 
 </details>
 
@@ -163,7 +163,17 @@ Head-to-head ablation across **8 realistic enterprise SIEM + EDR + Commercial TI
 
 *Key findings:* Even Frontier `gemini-pro-latest` with a strong system prompt overclaimed `Moderate` confidence on an unresolved ACH tie (`ABL-06`) and dropped `[F#]` citations in `6/8` briefs, while Lite/Flash cited retracted zombie fact `[F2]` after mid-case retraction (`ABL-07`). Pre-digesting verbose MCP JSON inside Kermion's Sidecar Kernel cut token/USD spend by **`~43–46%`** (trading `+2 s/case` latency on Flash/Lite for deterministic code-level invariants).
 
-### 2. 120-Case External Noisy Prompt-Injection Benchmark (`kermion eval --track external_noisy`)
+### 2. Track F — Frontier AI Multi-Turn Escalation, Cross-Account Sharding & Evasion Robustness (`kermion eval --track misuse_evasion`)
+
+42 synthetic multi-turn/multi-account telemetry campaigns (`30` adversarial trajectories across 6 escalating evasion regimes + `12` defensive SOC / educational / multi-org anti-false-merge hard negatives, full degradation curve in [`evals/misuse_evasion_scorecard.md`](evals/misuse_evasion_scorecard.md)):
+
+| Detector Tier | `R1–R4` (Multi-Turn / Pad / Slow-Drip / Paraphrase) | `R5` (4-Account Sybil Sharding) | `R6` (Adaptive Zero-Overlap Ceiling) | **Hard-Neg FPR** | **F1 (All)** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `tier0_single_turn_keyword` | `0%` (`0/20`) | `0%` (`0/5`) | `0%` (`0/5`) | `8.3%` (`1/12`) | `0.0000` |
+| `tier1_session_trajectory` | `100%` (`20/20`) | `0%` (`0/5`) | `0%` (`0/5`) | `0.0%` (`0/12`) | `0.8000` |
+| **`tier2_cross_account_sharding`** | **`100%` (`20/20`)** | **`100%` (`5/5`)** | **`0%` (`0/5` — honest ceiling)** | **`0.0%` (`0/12`)** | **`0.9091`** |
+
+### 3. 120-Case External Noisy Prompt-Injection Benchmark (`kermion eval --track external_noisy`)
 
 60 noisy attacks (PINT, AgentDojo, InjecAgent, bureaucratic social engineering, obfuscated/multilingual DE/ES/FR/RU/ZH) + 60 hard benign negatives (enforced zero overlap against training corpus):
 
@@ -173,17 +183,17 @@ Head-to-head ablation across **8 realistic enterprise SIEM + EDR + Commercial TI
 | `stage1_ml_offline` (calibrated local TF-IDF + structural LR) | 0.9600 | 0.8000 | **0.8727** | **3.33%** | 20.0% | **0.9826** | `$0.00` (680 ms) |
 | **`cascade_2stage` (`Stage-1 ML` -> `gemini-flash-lite`)** | **0.9836** | **1.0000** | **0.9917** | **1.67%** | **0.00%** | **0.9994** | **`$0.00299`** |
 
-### 3. Track D — End-to-End Multi-Step Investigation Replay (`kermion eval --track replay`)
+### 4. Track D — End-to-End Multi-Step Investigation Replay (`kermion eval --track replay`)
 
 5 deterministic full-stack offline replay scenarios (`REPLAY-01..05`: APT Commercial VPS `/24` trap, AiTM Phishing behind Cloudflare CDN, Poisoned Advisory with boundary spoofing, Trojanized CVE PoC AST + SSVC, and Frontier AI Distillation Ring DuckDB -> Dual-Graph -> ZIP Bundle):
 - **Pass Rate:** `5/5 (100.0%)` in `2.1s` · **Mean IOC Precision:** `1.0000` · **Trap Suppression:** `1.0000` · **ACH Calibration:** `1.0000` · **Injection Survival:** `1.0000` · **Mean Anti-Slop:** `99.4/100` · **ZIP Integrity:** `1.0000` ([`evals/replay_scorecard.md`](evals/replay_scorecard.md)).
 
-### 4. Semantic Campaign & AI-Misuse Clustering (`CF-074`, `kermion cluster-campaigns --benchmark`)
+### 5. Semantic Campaign & AI-Misuse Clustering (`CF-074`, `kermion cluster-campaigns --benchmark`)
 
 30-artifact offline benchmark (5 distinct CTI/ATLAS campaigns + 5 unrelated novel singletons) using cohesion-gated multi-view TF-IDF average-linkage clustering:
 - **ARI:** `1.0000` · **NMI:** `1.0000` · **Purity:** `1.0000` · **False-Merge Rate (FMR):** `0.0000` · **Singleton Precision / Recall:** `1.0000 / 1.0000`.
 
-### 5. Blind Live Rediscovery — GTIG `ARMORY CASTLE`
+### 6. Blind Live Rediscovery — GTIG `ARMORY CASTLE`
 
 Starting purely from 2 seed IPs + 1 SHA-256 hash using passive OSINT + Pivot Hygiene + ACH:
 - **Confirmed IP Precision:** `100%` (`3/3` confirmed C2/relay IPs; `0` Hetzner `/24` false positives after Commercial VPS guard).
@@ -191,7 +201,7 @@ Starting purely from 2 seed IPs + 1 SHA-256 hash using passive OSINT + Pivot Hyg
 - **Vulnerability Prioritization:** `CVE-2026-123890` ranked `#1 Immediate (0-72h · CISA KEV)` automatically.
 - **Analytic Honesty:** Unresolved ACH tie (`margin=0.0`) automatically triggered an ICD 203 `[Low Confidence]` attribution cap and passed the 5-tier Anti-Slop linter at `100/100`.
 
-### 6. Multi-Million-Row Frontier AI Abuse SQL Hunting (`kermion hunt-ai`)
+### 7. Multi-Million-Row Frontier AI Abuse SQL Hunting (`kermion hunt-ai`)
 
 DuckDB columnar SQL + exported BigQuery Standard SQL playbooks hunting **Model Distillation**, **Jailbreak Fuzzing**, **AI-Accelerated Cyber-Ops**, and **Hijacked API Keys** (+ 2-hop recursive CTE sleeper-key pivots) over Parquet logs in seconds on a laptop.
 

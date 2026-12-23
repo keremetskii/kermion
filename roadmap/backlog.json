@@ -1,6 +1,6 @@
 {
   "project": "Kermion (ARTEX for CTI)",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "updated_at": "2026-12-23",
   "epics": [
     {
@@ -844,6 +844,16 @@
       "priority": "P0",
       "data_mode": "Local/BYOK",
       "module": "src/kermion/evals/sidecar_ablation.py + evals/sidecar_ablation_scorecard.md"
+    },
+    {
+      "id": "CF-079",
+      "epic": "E12",
+      "title": "Frontier AI Multi-Turn Kill-Chain Escalation, Cross-Account Sybil Task Sharding & Track F Adversarial Evasion Robustness Stress-Test",
+      "phase": "v0.3",
+      "status": "done",
+      "priority": "P0",
+      "data_mode": "Local/Telemetry",
+      "module": "src/kermion/packs/misuse_trajectory.py + src/kermion/evals/misuse_evasion_benchmark.py"
     }
   ]
 }

@@ -1,3 +1,3 @@
 """Kermion — Autonomous, Evidence-Backed, Dual-Graph CTI Framework."""
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"

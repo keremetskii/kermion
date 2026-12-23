@@ -2,6 +2,18 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.3.2] - 2026-12-23
+
+**Frontier AI Multi-Turn Kill-Chain Escalation, Cross-Account Task Sharding & Adversarial Evasion Stress-Test Release.** Expands Kermion's Frontier Safety Framework (FSF) Cyber Misuse telemetry stack beyond single-session heuristics to detect stealthy multi-turn decomposition and Sybil task sharding while publishing an honest adversarial recall degradation curve.
+
+### Added
+- **Multi-Turn Escalation & Cross-Account Sharding Engine (`src/kermion/packs/misuse_trajectory.py`, `CF-079`):**
+  - `KillChainStageClassifier`: intent-contrastive offensive-vs.-defensive scorer across 5 cyber kill-chain stages (`RECON_TARGETING -> VULN_DISCOVERY -> WEAPONIZATION_EXPLOIT -> EVASION_PERSISTENCE -> C2_EXFIL_IMPACT`) that suppresses defensive SOC, patching, and classroom queries (`0.0%` hard-negative FPR).
+  - `MisuseTrajectoryEngine`: padding- and slow-drip-invariant per-session state machine + cohesion-gated cross-account linkage graph (`shared_client_fp`, `shared_artifact_hash`, `shared_subnet`/`ASN`, `shared_cohort`, and directed `output -> input` rare-symbol/TF-IDF handoff edges) enforcing strict anti-false-merge discipline on public CVE co-mentions.
+  - `ingest_misuse_trajectory_to_dual_graph`: persists multi-turn escalations and `FSF-CYBER-SHARDING` rings into Dual-Graph with immutable SHA-256 receipts and `MISUSE_TRAJECTORY_INGESTED` hash-chained audit entries.
+- **Track F Adversarial Evasion Robustness Stress-Test (`src/kermion/evals/misuse_evasion_benchmark.py`, `evals/misuse_evasion_scorecard.md`, `tests/test_misuse_trajectory_and_evasion.py`):** 42-campaign offline CI regression suite comparing Tier 0 (Single-Turn `F1=0.0000`, `8.3%` FPR), Tier 1 (Per-Session `F1=0.8000`, `0%` on `R5` sharding), and Tier 2 (`+ Sharding Graph`, **`F1=0.9091`**, **`100%` across `R1–R5`**, **`0.0%` FPR** on 12 hard negatives, and honest `0%` behavioral ceiling on `R6 Adaptive Zero-Overlap Evasion`).
+- **CLI & MCP Tool #29 (`cli.py`, `mcp_server.py`, `.github/workflows/ci.yml`):** Added `kermion eval --track misuse_evasion` (enforced in CI), `kermion scan-misuse-trajectory <trace.json|jsonl>`, and MCP tool #29 `analyze_misuse_trajectory`.
+
 ## [0.3.1] - 2026-12-23
 
 **Track E Empirical Sidecar Ablation & Hardening Release.** Quantitatively proves the value—and documents the exact latency trade-offs—of Kermion's Bring-Your-Own-MCP Sidecar Kernel against a fair Bare LLM + Strong Senior-CTI Prompt baseline across 8 realistic enterprise scenarios and 3 live Google Gemini tiers.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kermion"
-version = "0.3.1"
+version = "0.3.2"
 description = "Order out of Chaos — Autonomous, evidence-backed Dual-Graph Threat Intelligence & Frontier AI Defense framework"
 readme = "README.md"
 license = { text = "Apache-2.0" }

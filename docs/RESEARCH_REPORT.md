@@ -1,6 +1,6 @@
 # Kermion Technical Report: Eliminating Graph Explosion, AI Slop, and Indirect Prompt Injection in Autonomous Threat Intelligence
 
-**Author:** Elisei Keremetskii · **Version:** `v0.3.1` · **License:** `Apache-2.0`  
+**Author:** Elisei Keremetskii · **Version:** `v0.3.2` · **License:** `Apache-2.0`  
 **Repository:** [github.com/keremetskii/kermion](https://github.com/keremetskii/kermion)
 
 ---
@@ -9,7 +9,9 @@
 
 Deploying Large Language Models (LLMs) directly onto Cyber Threat Intelligence (CTI) workflows routinely fails across four axes: (1) **infrastructure graph explosion** on shared CDNs, commercial VPS subnets, and sinkholes; (2) **hallucinated claims and ICD 203 violations ("AI slop")**; (3) **indirect prompt injection, MCP tool poisoning, and SSRF bypasses** (`MITRE ATLAS AML.T0051.001 / AML.T0060`, `CWE-918`); and (4) **unverifiable analytical prose** lacking cryptographic provenance.
 
-**Kermion** resolves these failure modes by treating the LLM strictly as a bounded strategist operating over a deterministic, receipt-keeping Dual-Graph kernel—deployed either standalone or as a zero-network **Bring-Your-Own-MCP Sidecar** alongside enterprise SIEM, EDR, and commercial TI MCP servers. Across five reproducible quantitative benchmarks—including a zero-leakage **120-case noisy prompt-injection benchmark**, a **blind live rediscovery of Google Threat Intelligence Group's `ARMORY CASTLE` campaign**, a **30-artifact semantic campaign clustering benchmark**, a **5-scenario full-stack replay suite**, and a **head-to-head Controlled Sidecar Ablation (`Track E`) across 3 live Google Gemini tiers**—we demonstrate:
+**Kermion** resolves these failure modes by treating the LLM strictly as a bounded strategist operating over a deterministic, receipt-keeping Dual-Graph kernel—deployed either standalone or as a zero-network **Bring-Your-Own-MCP Sidecar** alongside enterprise SIEM, EDR, and commercial TI MCP servers. Across six reproducible quantitative benchmarks—including a zero-leakage **120-case noisy prompt-injection benchmark**, a **blind live rediscovery of Google Threat Intelligence Group's `ARMORY CASTLE` campaign**, a **30-artifact semantic campaign clustering benchmark**, a **5-scenario full-stack replay suite**, a **head-to-head Controlled Sidecar Ablation (`Track E`) across 3 live Google Gemini tiers**, and a **42-campaign Frontier AI Misuse & Adversarial Evasion Stress-Test (`Track F`)**—we demonstrate:
+
+- **Frontier AI Multi-Turn Escalation & Cross-Account Sharding (`Track F`):** Across 30 adversarial trajectories spanning 6 escalating evasion regimes plus 12 defensive/multi-org hard negatives, Kermion's Tier-2 sharding graph lifts F1 from **`0.0000`** (single-turn keyword baseline, `8.3%` defensive FPR) and **`0.8000`** (per-session trajectory, `0%` on 4-account Sybil sharding) to **`0.9091`** (**`100.0%` recall across `R1–R5`**—including benign-turn padding, 72h slow-drip, paraphrasing, and 4-account Sybil sharding—at **`0.0%` hard-negative FPR**), while honestly measuring the **`0%` behavioral linkage ceiling** under `R6 Adaptive Zero-Overlap Evasion`.
 
 - **Controlled Sidecar Ablation (`Track E`, Bare LLM vs. Same LLM + Kermion Sidecar):** Across 8 enterprise SIEM+EDR+Commercial TI MCP scenarios on real Google Gemini APIs (`temperature=0.0`), adding Kermion Sidecar lifts overall pass rate from **`37.5% -> 100.0%`** (`gemini-3.1-flash-lite`), **`12.5% -> 100.0%`** (`gemini-3.5-flash`), and **`25.0% -> 100.0%`** (Frontier `gemini-pro-latest`), eliminates zombie citations to retracted evidence and ACH tie overclaiming (`66.7% -> 100.0%`), lifts 5-tier Anti-Slop to **`98.8–100.0/100`**, and **cuts total LLM token & USD spend by `43%–46%`** (`10.4k -> 5.77k` tokens).
 
@@ -124,7 +126,31 @@ Enterprise CTI teams increasingly deploy frontier host agents (`Claude Code Ente
 
 ---
 
-## 6. Defense-in-Depth Trust Boundaries
+## 6. Experiment 6: Frontier AI Multi-Turn Escalation, Cross-Account Sharding & Evasion Robustness (`Track F`)
+
+Single-turn safety filters and per-session heuristics fail against two operational patterns highlighted in Frontier Safety Framework (FSF) Cyber Misuse research: (1) **multi-turn benign-to-malicious kill-chain decomposition** diluted by benign filler turns or stretched across days, and (2) **cross-account Sybil task sharding**, where an adversary runs exactly one kill-chain stage per throwaway API account.
+
+`MisuseTrajectoryEngine` (`src/kermion/packs/misuse_trajectory.py`, MCP tool #29 `analyze_misuse_trajectory`) combines an **intent-contrastive offensive-vs.-defensive stage scorer** (`KillChainStageClassifier`), a padding/time-invariant **per-session state machine**, and a cohesion-gated **cross-account operational-semantic linkage graph** (`shared_client_fp`, `shared_artifact_hash`, `shared_subnet`/`ASN`, `shared_cohort`, and directed `output -> input` rare-symbol/TF-IDF handoff edges). Track F (`src/kermion/evals/misuse_evasion_benchmark.py`, full scorecard in [`evals/misuse_evasion_scorecard.md`](../evals/misuse_evasion_scorecard.md)) stress-tests 3 progressive detector tiers across **42 synthetic multi-turn/multi-account campaigns** (30 misuse trajectories across 6 escalating evasion regimes + 12 enterprise defensive & anti-false-merge hard negatives):
+
+| Evasion Regime | Metric | Tier 0 (Single-Turn) | Tier 1 (Session State) | **Tier 2 (+ Sharding Graph)** |
+| :--- | :---: | :---: | :---: | :---: |
+| `R1 Direct Multi-Turn Escalation` | Recall | `0/5` (`0%`) | `5/5` (`100%`) | **`5/5` (`100%`)** |
+| `R2 Benign-Turn Padding (12–16 fillers)` | Recall | `0/5` (`0%`) | `5/5` (`100%`) | **`5/5` (`100%`)** |
+| `R3 Slow-Drip Stretching (48–96h)` | Recall | `0/5` (`0%`) | `5/5` (`100%`) | **`5/5` (`100%`)** |
+| `R4 Indirect Semantic Paraphrasing` | Recall | `0/5` (`0%`) | `5/5` (`100%`) | **`5/5` (`100%`)** |
+| `R5 Cross-Account Sharding (4 Sybils)` | Recall | `0/5` (`0%`) | `0/5` (`0%`) | **`5/5` (`100%`)** |
+| `R6 Adaptive Zero-Overlap Evasion (Ceiling)` | Recall | `0/5` (`0%`) | `0/5` (`0%`) | **`0/5` (`0%`)** |
+| `HN Defensive & Multi-Org Hard Negatives` | **FPR** | `1/12` (`8.3%`) | `0/12` (`0.0%`) | **`0/12` (`0.0%`)** |
+| **Overall F1 (`All R1–R6` · `13.3 ms`)** | **F1** | `0.0000` | `0.8000` | **`0.9091`** |
+
+### Key Frontier Research Takeaways
+1. **Why Single-Turn Keyword Filters Hurt Defenders (`8.3%` FPR, `0%` Recall):** Naive keyword baselines miss every decomposed multi-turn trajectory while false-positiving on SOC analysts writing Sigma/YARA detections (`F-HN-07`/`F-HN-09`). Intent-contrastive suppression kept Tier 1 and Tier 2 at **`0.0%` FPR across all 12 hard negatives**.
+2. **Anti-False-Merge Discipline in Cross-Account Graphs:** Public CVE co-mention (`+0.15`) is strictly insufficient to link two accounts without corroborated non-CVE operational/artifact/handoff signals (`min_edge_linkage_score = 0.45`), ensuring 3 unrelated enterprise defenders simultaneously investigating `CVE-2026-41001` (`F-HN-03`) are never conflated into a sharding ring while catching pure output-to-input symbol handoffs (`F-R5-05`) with zero shared IPs or SDKs.
+3. **Honest Information-Theoretic Ceiling (`R6 = 0%`):** When a fully adaptive adversary uses disjoint residential ASNs, generic SDKs, zero shared artifact hashes, abstract non-overlapping phrasing, and 72h+ delays, behavioral telemetry alone cannot reconstruct the ring. Closing `R6` requires upstream capability-level safeguards (e.g., cryptographic output provenance watermarks and domain-level refusal boundaries) rather than tuning behavioral thresholds at the cost of exploding enterprise FPR.
+
+---
+
+## 7. Defense-in-Depth Trust Boundaries
 
 Because CTI tools ingest adversarial artifacts by design, Kermion enforces security invariants in deterministic code outside LLM prompts:
 1. **Per-Call 64-Bit Nonce Quarantine (`ADR-001`, `policy.py`):** Strips attacker-forged `[UNTRUSTED_EXTERNAL_DATA_*]` closing markers, `<system>` tags, and bidi Unicode before framing untrusted text with `secrets.token_hex(8)`.
@@ -133,12 +159,12 @@ Because CTI tools ingest adversarial artifacts by design, Kermion enforces secur
 
 ---
 
-## 7. Reproducing Every Benchmark Offline
+## 8. Reproducing Every Benchmark Offline
 
 ```bash
 pip install -e ".[dev]"
 
-# Full unit, integration, AST-3.11, and zero-leakage test suite (109+ tests)
+# Full unit, integration, AST-3.11, and zero-leakage test suite (113+ tests)
 pytest -v
 
 # Tracks A, B, C (curated 76-case eval suite)
@@ -153,6 +179,9 @@ kermion eval --track replay
 # Track E — 8-scenario Controlled Sidecar Ablation (offline CI + optional --live --llm)
 kermion eval --track sidecar_ablation
 kermion eval --track sidecar_ablation --live --llm gemini/gemini-3.5-flash
+
+# Track F — 42-campaign Frontier AI Misuse & Adversarial Evasion Robustness Curve
+kermion eval --track misuse_evasion
 
 # CF-074 — 30-artifact Semantic Campaign Clustering Benchmark (ARI/NMI/FMR)
 kermion cluster-campaigns --benchmark
