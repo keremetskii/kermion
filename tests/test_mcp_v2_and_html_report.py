@@ -46,7 +46,7 @@ def test_mcp_server_v2_full_zero_llm_key_workflow_and_prompts(tmp_path: Path) ->
         assert expected in tool_names
 
     prompts = _rpc(srv, "prompts/list")["prompts"]
-    assert {"triage_ioc", "audit_advisory", "hunt_ai_abuse", "audit_agent_trace"} == {p["name"] for p in prompts}
+    assert {"byo_mcp_investigation", "triage_ioc", "audit_advisory", "hunt_ai_abuse", "audit_agent_trace"} == {p["name"] for p in prompts}
     p_triage = _rpc(srv, "prompts/get", {"name": "triage_ioc", "arguments": {"indicator": "evil.example", "tlp": "CLEAR"}})
     assert "evil.example" in p_triage["messages"][0]["content"]["text"]
 

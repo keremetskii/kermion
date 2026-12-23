@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/license-Apache--2.0-58a6ff?style=flat-square" alt="Apache-2.0 License" />
   <img src="https://img.shields.io/badge/python-3.11%2B-6366f1?style=flat-square" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/go-1.22%20egress%20proxy-00add8?style=flat-square" alt="Go 1.22 Egress Proxy" />
-  <img src="https://img.shields.io/badge/MCP-23%20tools%20(Zero--LLM--Key)-a855f7?style=flat-square" alt="MCP v2 Server" />
+  <img src="https://img.shields.io/badge/MCP-28%20tools%20(BYO--MCP%20Sidecar)-a855f7?style=flat-square" alt="MCP v2 Sidecar Server" />
   <img src="https://img.shields.io/badge/default-PAP%3APASSIVE__ONLY-3fb950?style=flat-square" alt="Passive Only" />
 </p>
 
@@ -74,11 +74,11 @@ Most "AI Threat Intelligence agents" fail in real SOC and CTI workflows for four
 
 ---
 
-## Zero-LLM-Key Mode (MCP)
+## Zero-LLM-Key Mode (Bring-Your-Own-MCP Sidecar)
 
-Already using **Claude Code Enterprise**, **Google Gemini CLI**, or **Cursor** at work? You do **not** need a separate LLM API key.
+Already using **Claude Code Enterprise**, **Google Gemini CLI**, or **Cursor** alongside your organization's commercial or internal MCP servers (**GTIG/VirusTotal Enterprise, Splunk/BigQuery/Sentinel SIEM, CrowdStrike/Defender EDR, Recorded Future**)? You do **not** need any separate LLM or OSINT API keys.
 
-Run Kermion as a local stdio MCP server (`23` deterministic CTI tools + `4` structured analyst prompts) under a hard `--tlp-max` ceiling—your host frontier model handles strategy while Kermion keeps the receipts, enforces hygiene, runs hypothesis-driven ACH gap analysis, persists host-agent ACH & linted sections into HTML/ZIP deliverables, auto-hydrates C2/AiTM/ClickFix infrastructure fingerprinting from the Dual-Graph, clusters campaigns semantically, and hunts Parquet telemetry in DuckDB:
+Run Kermion in **`--sidecar-only`** mode (`28` deterministic CTI tools + `5` structured analyst prompts, zero outbound network calls) under a hard `--tlp-max` ceiling—your host frontier model queries *your* commercial MCPs while Kermion acts as the deterministic cognitive & security harness: minting immutable SHA-256 receipts (`record_evidence`), blocking cross-MCP TLP/RFC1918 exfiltration (`check_egress_guard`), enforcing Pivot Hygiene, performing non-monotonic Belief Revision (`retract_evidence`), scoring Richards Heuer ACH, fingerprinting C2/SNI-masquerading infrastructure, linting ICD 203 prose, and exporting self-verifying ZIP bundles:
 
 ```json
 {
@@ -88,19 +88,22 @@ Run Kermion as a local stdio MCP server (`23` deterministic CTI tools + `4` stru
       "args": [
         "-m", "kermion.mcp_server",
         "--db", "kermion_data/kermion.db",
-        "--tlp-max", "GREEN",
-        "--live-connectors"
+        "--tlp-max", "AMBER",
+        "--sidecar-only"
       ]
     }
   }
 }
 ```
 
+*(Want Kermion to also run built-in keyless/free passive OSINT connectors when no commercial MCPs are connected? Swap `--sidecar-only` for `--live-connectors`.)*
+
 <details>
-<summary><b>All 23 Built-In MCP Tools</b> (click to expand)</summary>
+<summary><b>All 28 Built-In MCP Tools</b> (click to expand)</summary>
 
 | Category | MCP Tools |
 | :--- | :--- |
+| **Bring-Your-Own-MCP Sidecar & Belief Revision** | `open_investigation`, `record_evidence`, `check_egress_guard`, `retract_evidence`, `get_factsheet` |
 | **Investigation & Dual-Graph** | `investigate_indicator`, `ingest_advisory_text`, `check_pivot_hygiene`, `fingerprint_infrastructure`, `list_investigations`, `search_intel_graph`, `get_entity_details`, `find_silent_overlaps`, `get_verified_receipts`, `get_receipt_detail`, `verify_audit_ledger` |
 | **Hypothesis Reasoning & Deliverables** | `propose_hypothesis_driven_step`, `evaluate_ach_matrix`, `evaluate_framework`, `lint_cti_draft`, `export_investigation_artifacts`, `export_evidence_bundle`, `dreamer_reflect` |
 | **Frontier AI Defense, ML & Triage** | `hunt_ai_telemetry_parquet`, `scan_agent_trace`, `cluster_campaigns`, `triage_security_artifact` (`alias \| ssvc \| fake_poc`), `knowledge_lookup` |

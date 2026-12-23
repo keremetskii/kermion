@@ -2,6 +2,20 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.3.0] - 2026-12-23
+
+**Bring-Your-Own-MCP Sidecar Kernel & Non-Monotonic Belief Revision Release.** Transforms Kermion into a zero-network, commercial-MCP-ready cognitive investigation & guardrails sidecar for enterprise analysts using Claude Code Enterprise, Gemini CLI, or Cursor alongside Splunk/BigQuery/Sentinel SIEM, EDR, and GTIG/VT Enterprise MCP servers.
+
+### Added
+- **Bring-Your-Own-MCP Sidecar Kernel (`src/kermion/sidecar.py`, `mcp_server.py` — now 28 MCP tools + 5 prompts):**
+  - `open_investigation`: opens TLP-tagged Dual-Graph cases with PIRs and zero built-in OSINT calls.
+  - `record_evidence`: ingests structured or unstructured observations from any external commercial/internal MCP server with Stage-1 ML prompt-injection quarantine, Pivot Hygiene, Admiralty reliability grading (`A..F`), anti-circular provider-family provenance, Bell-LaPadula sensitive token registration, and immutable SHA-256 `EvidenceReceipt` minting.
+  - `check_egress_guard`: persistent Bell-LaPadula cross-MCP exfiltration gate catching plaintext, defanged (`[.]`), URL-encoded (including double-encoded), standard/URL-safe Base64, hex, and raw RFC1918/metadata/IPv6-transition IP leakage before calling lower-TLP external MCP servers.
+  - `retract_evidence`: non-monotonic Belief Revision via append-only `receipt_retractions` tombstones (preserving immutable receipts and SHA-256 audit history), dropping retracted facts/IOCs from active FactSheets and relationships, auto-retiring orphaned RSI shadow lessons, and reporting ACH flip/recalibration diffs.
+  - `get_factsheet`: returns the complete untruncated `[F1..Fn]` FactSheet, Confirmed IOCs vs. Unverified Hunting Leads, hygiene traps, retracted receipts, ACH verdict, and intelligence gaps.
+  - `--sidecar-only` CLI flag on `python -m kermion.mcp_server` + `byo_mcp_investigation` MCP prompt + Sidecar-First `CLAUDE.md`, `GEMINI.md`, and `SKILL.md`.
+- **SQLite & PostgreSQL 16 Full Schema/Method Parity (`storage.py`, `storage_pg.py`, `sql/schema_postgres.sql`):** Added `receipt_retractions` and `tlp_sensitive_values` tables plus 100% matching public methods (`retract_receipt`, `get_retracted_receipts`, `register_sensitive_value`, `list_sensitive_values`, `include_retracted` flag) and embedded retraction metadata into ZIP evidence bundle manifests (`evidence_bundle.py`).
+
 ## [0.2.2] - 2026-12-23
 
 Security & analytical-integrity patch resolving findings surfaced during the `v0.2.1` blind live CTI verification run.

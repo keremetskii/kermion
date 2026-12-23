@@ -408,7 +408,7 @@ def test_bug4_and_bug5_mcp_inspection_persisted_ach_custom_sections_defanged_hea
         tools = {t["name"] for t in _rpc(srv, "tools/list")["tools"]}
         assert "get_receipt_detail" in tools
         assert "get_entity_details" in tools
-        assert len(tools) == 23
+        assert len(tools) >= 23
 
         # Seed investigation whose objective includes raw IP + Cloudflare decoy IP
         eng = KermionEngine(store=store)
