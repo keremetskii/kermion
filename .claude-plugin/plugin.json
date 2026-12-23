@@ -1,0 +1,31 @@
+{
+  "name": "kermion-cti",
+  "version": "0.2.0",
+  "description": "Order out of Chaos — Zero-LLM-Key CTI & Frontier AI Defense MCP server, Pivot Hygiene, Dual-Graph, ACH, Anti-Slop Linter, 1M-row DuckDB SQL Hunter & Agent Trace Forensics.",
+  "author": {
+    "name": "Elisei Keremetskii",
+    "url": "https://github.com/keremetskii/kermion"
+  },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/keremetskii/kermion",
+  "skills": [
+    "skills/kermion-cti-analyst"
+  ],
+  "mcpServers": {
+    "kermion": {
+      "command": "python",
+      "args": [
+        "-m",
+        "kermion.mcp_server",
+        "--db",
+        "kermion_data/kermion.db",
+        "--tlp-max",
+        "GREEN",
+        "--live-connectors"
+      ],
+      "env": {
+        "PYTHONPATH": "${CLAUDE_PLUGIN_ROOT}/src"
+      }
+    }
+  }
+}

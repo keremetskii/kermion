@@ -1,6 +1,7 @@
 """Modular Anti-Slop CTI Reporting Engine with Custom Style & Template Ingestion."""
 
 from .generator import GeneratedReport, MicroSlotReportGenerator, compile_factsheet_from_store
+from .html_report import render_interactive_html_report
 from .linter import CTIReportLinter, LintReport, LintViolation
 from .profiles import (
     BUILTIN_STYLE_PROFILES,
@@ -39,4 +40,5 @@ __all__ = [
     "extract_style_profile_from_files",
     "extract_style_profile_from_texts",
     "get_builtin_profile",
+    "render_interactive_html_report",
 ]

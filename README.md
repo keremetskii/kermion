@@ -78,9 +78,27 @@ kermion hunt-ai --rows 1000000 --export-bigquery sql/bigquery_ai_hunts
 # 6. Audit an AI Agent / MCP tool trace for prompt-injection hijacks & secret exfiltration
 kermion trace-scan configs/sample_agent_trace.json
 
-# 7. Connect Kermion to Claude Desktop or Cursor as an MCP tool server
-kermion mcp-serve --tlp-max GREEN
+# 7. Export a standalone air-gapped interactive HTML dossier (double-click in any browser!)
+kermion report <investigation_id> --format html --out dossier.html
 ```
+
+---
+
+## Use Without Any LLM API Key (Claude Code Enterprise · Gemini CLI · Cursor)
+
+Already have **Claude Code Enterprise (Opus/Sonnet)**, **Google Gemini CLI (Gemini Pro / Neon)**, or **Cursor** at work, where personal LLM API keys are not allowed?
+
+Kermion ships **ready to plug in as a Zero-LLM-Key MCP Server (`15` tools + `4` built-in slash workflows)**: your host frontier model acts as the analytical strategist, while Kermion handles passive OSINT, Pivot Hygiene, ML prompt-injection quarantine, Dual-Graph receipts, ACH math, DuckDB SQL hunting, and 5-tier Anti-Slop linting.
+
+```mermaid
+flowchart LR
+    Host["Your Existing Agent<br/>Claude Code Enterprise (Opus)<br/>or Google Gemini CLI (Pro/Neon)"] <-->|"MCP (stdio · TLP-Gated)<br/>$0 Extra LLM Key"| MCP["Kermion MCP Server v2<br/>15 Deterministic Tools + 4 Workflows"]
+    MCP --> Eng["17+ Passive OSINT · Pivot Hygiene<br/>ML Quarantine · Dual-Graph · ACH Math<br/>1M-Row DuckDB SQL · Anti-Slop Linter"]
+```
+
+* **Claude Code Enterprise / Project Auto-Discovery:** Just clone this repo and open it in Claude Code — [`.mcp.json`](.mcp.json), [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json), [`CLAUDE.md`](CLAUDE.md), and [`skills/kermion-cti-analyst/SKILL.md`](skills/kermion-cti-analyst/SKILL.md) wire everything automatically.
+* **Google Gemini CLI Extension:** Manifest [`gemini-extension.json`](gemini-extension.json) + [`GEMINI.md`](GEMINI.md) are included at repo root (`gemini extensions install https://github.com/keremetskii/kermion`).
+* **Standalone / Air-Gapped (`TLP:RED`):** Run `kermion mcp-serve --tlp-max RED --offline` to enforce strict zero-egress operation.
 
 ### Everyday Analyst Commands
 
@@ -223,7 +241,7 @@ flowchart LR
     S2 -->|"Attack"| Quar
 ```
 
-Every commit is verified in GitHub Actions against `45` automated tests and a `76`-case offline evaluation harness (`src/kermion/evals/`, with an automated zero-leakage test between the training corpus and held-out eval set — full comparison in [evals/v1_ml_cascade_comparison.md](evals/v1_ml_cascade_comparison.md)):
+Every commit is verified in GitHub Actions against `47` automated tests and a `76`-case offline evaluation harness (`src/kermion/evals/`, with an automated zero-leakage test between the training corpus and held-out eval set — full comparison in [evals/v1_ml_cascade_comparison.md](evals/v1_ml_cascade_comparison.md)):
 
 | Evaluation Track (Held-Out Offline Suite) | Baseline Regex (`v0`) | Cascaded ML + Context Extractor (`v1`) |
 | :--- | :--- | :--- |

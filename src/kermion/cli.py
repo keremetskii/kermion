@@ -51,6 +51,7 @@ from .reporting import (
     compile_factsheet_from_store,
     extract_style_profile_from_files,
     get_builtin_profile,
+    render_interactive_html_report,
 )
 from .storage import DualGraphStore
 from .vti.poc_vetter import FakePoCScanner
@@ -183,10 +184,12 @@ def investigate(
         for fname, content in export_detection_scaffolds(store, inv.id).items():
             (out_path / fname).write_text(content, encoding="utf-8")
 
+        profile = StyleProfile.load_file(style) if Path(style).exists() else get_builtin_profile(style)
+        ach_eval = None
+        rep = None
         if router is not None:
             ach_eval = planner.generate_devils_advocate_ach(store, inv.id) if planner else None
             fs = compile_factsheet_from_store(store, inv.id, ach=ach_eval, overlaps=summary.silent_overlaps)
-            profile = StyleProfile.load_file(style) if Path(style).exists() else get_builtin_profile(style)
             rep = MicroSlotReportGenerator().generate(fs, profile, llm_callback=router.make_report_callback(TLPLevel(tlp)))
             (out_path / f"report_{profile.profile_id}.md").write_text(rep.markdown, encoding="utf-8")
             if ach_eval:
@@ -194,6 +197,12 @@ def investigate(
                 for hyp, pen in ach_eval.ranked_hypotheses:
                     ach_lines.append(f"- **{hyp.code}** (`penalty={pen:.3f}`): {hyp.statement}")
                 (out_path / "ach_analysis.md").write_text("\n".join(ach_lines) + "\n", encoding="utf-8")
+
+        # Always emit a self-contained air-gapped interactive HTML dossier for 1-click browser review
+        (out_path / "report_interactive.html").write_text(
+            render_interactive_html_report(store, inv.id, report=rep, ach=ach_eval, profile=profile),
+            encoding="utf-8",
+        )
 
         click.echo(f"Completed investigation {inv.id} [{summary.investigation.status}] using {len(connectors)} connectors")
         click.echo(
@@ -349,20 +358,28 @@ def extract_framework(example_file: str, framework_id: str, name: str, out: str)
 @main.command("report")
 @click.argument("investigation_id")
 @click.option("--style", default="campaign_attribution", help="Built-in profile ID or path to custom StyleProfile JSON.")
+@click.option("--format", "fmt", type=click.Choice(["markdown", "html"]), default="markdown", help="Output format (markdown or standalone air-gapped interactive HTML).")
 @click.option("--db", default=str(DEFAULT_DB))
-@click.option("--out", default=None, help="Optional output .md file path.")
-def generate_report(investigation_id: str, style: str, db: str, out: str | None) -> None:
-    """Compile a zero-slop report from a stored investigation using a built-in or custom StyleProfile."""
+@click.option("--out", default=None, help="Optional output file path (.md or .html).")
+def generate_report(investigation_id: str, style: str, fmt: str, db: str, out: str | None) -> None:
+    """Compile a zero-slop report (Markdown or interactive HTML) from a stored investigation."""
     store = DualGraphStore(db)
     try:
         profile = StyleProfile.load_file(style) if Path(style).exists() else get_builtin_profile(style)
         fs = compile_factsheet_from_store(store, investigation_id)
         rep = MicroSlotReportGenerator().generate(fs, profile)
+        rendered = (
+            render_interactive_html_report(store, investigation_id, report=rep, profile=profile)
+            if fmt == "html"
+            else rep.markdown
+        )
         if out:
-            Path(out).write_text(rep.markdown, encoding="utf-8")
-            click.echo(f"Wrote report ({profile.profile_id}, score={rep.overall_quality_score}/100) -> {out}")
+            out_p = Path(out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(rendered, encoding="utf-8")
+            click.echo(f"Wrote {fmt} report ({profile.profile_id}, score={rep.overall_quality_score}/100) -> {out_p.resolve()}")
         else:
-            click.echo(rep.markdown)
+            click.echo(rendered)
     finally:
         store.close()
 
@@ -449,11 +466,17 @@ def serve(host: str, port: int, db: str, live_connectors: bool, llm_model: str |
 @main.command("mcp-serve")
 @click.option("--db", default=str(DEFAULT_DB))
 @click.option("--tlp-max", type=click.Choice([t.value for t in TLPLevel]), default="GREEN")
-def mcp_serve(db: str, tlp_max: str) -> None:
-    """Run Kermion as a built-in stdio MCP Server for Claude Desktop / Cursor / SOC Copilots."""
+@click.option("--live-connectors/--offline", default=True, help="Enable configured passive OSINT connectors (disable with --offline for air-gapped TLP:RED).")
+def mcp_serve(db: str, tlp_max: str, live_connectors: bool) -> None:
+    """Run Kermion as a Zero-LLM-Key stdio MCP Server v2 for Claude Code Enterprise, Gemini CLI, or Cursor."""
+    load_dotenv_if_present()
     store = DualGraphStore(db)
     try:
-        KermionMCPServer(store=store, tlp_max=TLPLevel(tlp_max)).serve_stdio()
+        KermionMCPServer(
+            store=store,
+            tlp_max=TLPLevel(tlp_max),
+            enable_live_connectors=live_connectors,
+        ).serve_stdio()
     finally:
         store.close()
 

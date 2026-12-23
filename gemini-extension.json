@@ -1,0 +1,23 @@
+{
+  "name": "kermion-cti",
+  "version": "0.2.0",
+  "description": "Zero-LLM-Key Cyber Threat Intelligence & Frontier AI Defense extension for Gemini CLI (Dual-Graph OSINT, Pivot Hygiene, ML Injection Guard, ACH, ICD 203 Linter, DuckDB AI SQL Hunting & Agent Trace Forensics).",
+  "contextFileName": "GEMINI.md",
+  "mcpServers": {
+    "kermion": {
+      "command": "python",
+      "args": [
+        "-m",
+        "kermion.mcp_server",
+        "--db",
+        "kermion_data/kermion.db",
+        "--tlp-max",
+        "GREEN",
+        "--live-connectors"
+      ],
+      "env": {
+        "PYTHONPATH": "${extensionPath}/src"
+      }
+    }
+  }
+}
