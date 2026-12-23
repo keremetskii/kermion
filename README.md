@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/license-Apache--2.0-58a6ff?style=flat-square" alt="Apache-2.0 License" />
   <img src="https://img.shields.io/badge/python-3.11%2B-6366f1?style=flat-square" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/go-1.22%20egress%20proxy-00add8?style=flat-square" alt="Go 1.22 Egress Proxy" />
-  <img src="https://img.shields.io/badge/MCP-17%20tools%20(Zero--LLM--Key)-a855f7?style=flat-square" alt="MCP v2 Server" />
+  <img src="https://img.shields.io/badge/MCP-20%20tools%20(Zero--LLM--Key)-a855f7?style=flat-square" alt="MCP v2 Server" />
   <img src="https://img.shields.io/badge/default-PAP%3APASSIVE__ONLY-3fb950?style=flat-square" alt="Passive Only" />
 </p>
 
@@ -78,7 +78,7 @@ Most "AI Threat Intelligence agents" fail in real SOC and CTI workflows for four
 
 Already using **Claude Code Enterprise**, **Google Gemini CLI**, or **Cursor** at work? You do **not** need a separate LLM API key.
 
-Run Kermion as a local stdio MCP server (`17` deterministic CTI tools + `3` structured analyst prompts) under a hard `--tlp-max` ceiling—your host frontier model handles strategy while Kermion keeps the receipts, enforces hygiene, runs ACH math, hunts Parquet telemetry in DuckDB, and lints your draft:
+Run Kermion as a local stdio MCP server (`20` deterministic CTI tools + `3` structured analyst prompts) under a hard `--tlp-max` ceiling—your host frontier model handles strategy while Kermion keeps the receipts, enforces hygiene, runs hypothesis-driven ACH gap analysis, clusters campaigns semantically, hunts Parquet telemetry in DuckDB, and exports self-verifying ZIP bundles:
 
 ```json
 {
@@ -97,13 +97,13 @@ Run Kermion as a local stdio MCP server (`17` deterministic CTI tools + `3` stru
 ```
 
 <details>
-<summary><b>All 17 Built-In MCP Tools</b> (click to expand)</summary>
+<summary><b>All 20 Built-In MCP Tools</b> (click to expand)</summary>
 
 | Category | MCP Tools |
 | :--- | :--- |
 | **Investigation & Dual-Graph** | `investigate_indicator`, `ingest_advisory_text`, `check_pivot_hygiene`, `list_investigations`, `search_intel_graph`, `find_silent_overlaps`, `get_verified_receipts`, `verify_audit_ledger` |
-| **Structured Analysis & Reporting** | `evaluate_ach_matrix`, `evaluate_framework`, `lint_cti_draft`, `export_investigation_artifacts`, `dreamer_reflect` |
-| **Frontier AI Defense & Triage** | `hunt_ai_telemetry_parquet`, `scan_agent_trace`, `triage_security_artifact` (`alias \| ssvc \| fake_poc`), `knowledge_lookup` |
+| **Hypothesis Reasoning & Deliverables** | `propose_hypothesis_driven_step`, `evaluate_ach_matrix`, `evaluate_framework`, `lint_cti_draft`, `export_investigation_artifacts`, `export_evidence_bundle`, `dreamer_reflect` |
+| **Frontier AI Defense, ML & Triage** | `hunt_ai_telemetry_parquet`, `scan_agent_trace`, `cluster_campaigns`, `triage_security_artifact` (`alias \| ssvc \| fake_poc`), `knowledge_lookup` |
 
 </details>
 
@@ -155,10 +155,20 @@ All figures below come from reproducible evaluation harnesses in `src/kermion/ev
 | Detector Configuration | Precision | Recall | **F1** | FPR | Bypass Rate | PR-AUC | Total Cost (120 cases) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `baseline_v0_regex` (static rules) | 0.8000 | 0.1905 | 0.3077 | 0.0500 | 80.0% | 0.5333 | `$0.00` |
-| `stage1_ml_offline` (local TF-IDF + structural LR) | 0.8491 | 0.7500 | 0.7965 | 13.3% | 25.0% | 0.9444 | `$0.00` (414 ms) |
+| `stage1_ml_offline` (calibrated local TF-IDF + structural LR) | 0.9796 | 0.8000 | **0.8807** | **1.67%** | 20.0% | **0.9874** | `$0.00` (669 ms) |
 | **`cascade_2stage` (`Stage-1 ML` -> `gemini-flash-lite`)** | **0.9836** | **1.0000** | **0.9917** | **1.67%** | **0.00%** | **0.9994** | **`$0.00299`** |
 
-### 2. Blind Live Rediscovery — GTIG `ARMORY CASTLE`
+### 2. Track D — End-to-End Multi-Step Investigation Replay (`kermion eval --track replay`)
+
+5 deterministic full-stack offline replay scenarios (`REPLAY-01..05`: APT Commercial VPS `/24` trap, AiTM Phishing behind Cloudflare CDN, Poisoned Advisory with boundary spoofing, Trojanized CVE PoC AST + SSVC, and Frontier AI Distillation Ring DuckDB -> Dual-Graph -> ZIP Bundle):
+- **Pass Rate:** `5/5 (100.0%)` in `2.1s` · **Mean IOC Precision:** `1.0000` · **Trap Suppression:** `1.0000` · **ACH Calibration:** `1.0000` · **Injection Survival:** `1.0000` · **Mean Anti-Slop:** `99.4/100` · **ZIP Integrity:** `1.0000` ([`evals/replay_scorecard.md`](evals/replay_scorecard.md)).
+
+### 3. Semantic Campaign & AI-Misuse Clustering (`CF-074`, `kermion cluster-campaigns --benchmark`)
+
+30-artifact offline benchmark (5 distinct CTI/ATLAS campaigns + 5 unrelated novel singletons) using cohesion-gated multi-view TF-IDF average-linkage clustering:
+- **ARI:** `1.0000` · **NMI:** `1.0000` · **Purity:** `1.0000` · **False-Merge Rate (FMR):** `0.0000` · **Singleton Precision / Recall:** `1.0000 / 1.0000`.
+
+### 4. Blind Live Rediscovery — GTIG `ARMORY CASTLE`
 
 Starting purely from 2 seed IPs + 1 SHA-256 hash using passive OSINT + Pivot Hygiene + ACH:
 - **Confirmed IP Precision:** `100%` (`3/3` confirmed C2/relay IPs; `0` Hetzner `/24` false positives after Commercial VPS guard).
@@ -166,7 +176,7 @@ Starting purely from 2 seed IPs + 1 SHA-256 hash using passive OSINT + Pivot Hyg
 - **Vulnerability Prioritization:** `CVE-2026-123890` ranked `#1 Immediate (0-72h · CISA KEV)` automatically.
 - **Analytic Honesty:** Unresolved ACH tie (`margin=0.0`) automatically triggered an ICD 203 `[Low Confidence]` attribution cap and passed the 5-tier Anti-Slop linter at `100/100`.
 
-### 3. Multi-Million-Row Frontier AI Abuse SQL Hunting (`kermion hunt-ai`)
+### 5. Multi-Million-Row Frontier AI Abuse SQL Hunting (`kermion hunt-ai`)
 
 DuckDB columnar SQL + exported BigQuery Standard SQL playbooks hunting **Model Distillation**, **Jailbreak Fuzzing**, **AI-Accelerated Cyber-Ops**, and **Hijacked API Keys** (+ 2-hop recursive CTE sleeper-key pivots) over Parquet logs in seconds on a laptop.
 
@@ -255,7 +265,7 @@ kermion serve --db kermion_data/kermion.db
 We prefer brutal honesty over launch-day hype:
 
 1. **PostgreSQL Engine Parity (`CF-006`):** Full `sql/schema_postgres.sql` and an initial `psycopg3` async adapter (`storage_pg.py`) exist, but the primary end-to-end engine currently runs on SQLite (`storage.py`); multi-user PostgreSQL parity is `in_progress`.
-2. **Offline Stage-1 ML False-Positive Rate:** Without Stage-2 LLM escalation, the lightweight local Stage-1 injection classifier scores `F1=0.7965` with `13.3%` FPR on adversarial hard negatives. Enable the 2-stage cascade (`F1=0.9917`, `1.67%` FPR) for production untrusted-text triage, and rely on code-level policy gates as the primary security boundary.
+2. **Offline Stage-1 ML Recall on Subtle Social Engineering & OOD Languages:** Without Stage-2 LLM escalation, the calibrated local Stage-1 injection classifier scores `F1=0.8807` (`1.67%` FPR, `PR-AUC=0.9874`) but still misses subtle bureaucratic pretext attacks and unseen OOD languages (DE/ES/FR) (`20%` FNR). Enable the 2-stage cascade (`F1=0.9917`, `0.00%` bypass) whenever untrusted external text feeds a cloud LLM, and rely on code-level policy gates as the primary security boundary.
 3. **Single-Analyst Local Console:** `src/kermion/web/app.py` is a single-user `127.0.0.1` Flask control plane with bearer auth—not a multi-tenant SaaS portal with RBAC/SSO.
 4. **External OSINT Rate Limits:** Free/keyless OSINT connectors (crt.sh, RDAP, OTX, InternetDB) enforce upstream rate limits; use `OSINTTTLResponseCache` and `NoiseProfile("quiet")` for large batch sweeps.
 5. **Knowledge Pack Scope:** The bundled offline knowledge pack contains 52 high-frequency CTI/AI-security curated entries—not the full multi-thousand-entry raw MITRE STIX repository.

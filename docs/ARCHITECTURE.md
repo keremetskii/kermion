@@ -67,9 +67,9 @@ flowchart LR
 | `src/kermion/hygiene.py` | Deterministic Pivot Hygiene Engine (CDN, sinkhole, parking, commercial VPS `/24`, bulk CA, MISP warninglists) |
 | `src/kermion/llm.py` | Model-agnostic router (Ollama, Gemini, Anthropic, OpenAI/OpenRouter/DeepSeek), FinOps budgets, cache-prefix split, size-only context telemetry |
 | `src/kermion/egress.py` | `NoiseProfile` (`quiet\|balanced\|aggressive`), TLP-safe SQLite disk TTL cache, `AsyncConnectorDispatcher` |
-| `src/kermion/mcp_server.py` | Built-in JSON-RPC 2.0 stdio MCP Server v2 (17 deterministic CTI tools, Zero-LLM-Key mode) |
+| `src/kermion/mcp_server.py` | Built-in JSON-RPC 2.0 stdio MCP Server v2 (20 deterministic CTI tools, Zero-LLM-Key mode) |
 | `src/kermion/mcp_registry.py` & `mcp_transport.py` | External MCP client gateway (TOFU SHA-256 manifest pinning, poisoning scanner, cross-server exfil lattice) |
-| `src/kermion/ach.py` & `admiralty.py` | Programmatic ACH (diagnosticity, `ABSENT_I`, Linchpin flip-test, tie-cap) & anti-circular Admiralty 6×6 |
+| `src/kermion/ach.py`, `hypothesis_loop.py` & `admiralty.py` | Programmatic ACH (diagnosticity, `ABSENT_I`, Linchpin flip-test), active Information-Gain Gap orchestrator & anti-circular Admiralty 6×6 |
 | `src/kermion/reporting/` | 6 CTI StyleProfiles, FactSheet compiler, micro-slot generator, 5-tier Anti-Slop/ICD 203 linter, air-gapped HTML dossier |
 | `src/kermion/evidence_bundle.py` | Self-verifying ZIP evidence bundle exporter and strict in-place tamper/zip-bomb verifier |
 | `src/kermion/knowledge/` | Zero-latency offline SHA-256-verified ATT&CK, MITRE ATLAS, DeepMind FSF, and CWE knowledge pack |
