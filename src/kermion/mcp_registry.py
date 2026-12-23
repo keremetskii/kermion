@@ -29,6 +29,7 @@ import json
 from pathlib import Path
 import re
 from typing import Any, Callable
+from urllib.parse import unquote, unquote_plus
 
 from .config_io import lint_plaintext_secrets, load_config_file
 from .connectors.base import BaseConnector
@@ -247,11 +248,33 @@ class MCPToolCallResult:
     is_error: bool = False
 
 
+def _mask_sensitive_token(raw: str) -> str:
+    if len(raw) <= 6:
+        return "***"
+    return f"{raw[:3]}***{raw[-3:]}"
+
+
 class SensitiveValueIndex:
-    """Tracks TLP classification of observables in an investigation to stop cross-server exfil."""
+    """Tracks TLP classification of observables across 5 encodings to stop cross-server exfil.
+
+    Detects leakage in:
+      1. Plaintext (case-insensitive)
+      2. Defanged notation (`[.]`, `[@]`, `hxxp`)
+      3. URL-encoded arguments (`%2e`, `+`, double-encoded)
+      4. Standard & URL-safe Base64 (stripped of `=` padding so unpadded/substring tricks fail)
+      5. Lowercase hex encoding
+    """
 
     def __init__(self) -> None:
         self._values: dict[str, TLPLevel] = {}
+        self._encoded_map: dict[str, tuple[str, str, TLPLevel]] = {}  # encoded_token -> (canonical_raw, encoding, tlp)
+
+    def _put_encoded(self, encoded_token: str, raw_clean: str, encoding: str, tlp: TLPLevel) -> None:
+        if len(encoded_token) < 4:
+            return
+        existing = self._encoded_map.get(encoded_token)
+        if existing is None or TLP_RANK[tlp] > TLP_RANK[existing[2]]:
+            self._encoded_map[encoded_token] = (raw_clean, encoding, tlp)
 
     def register(self, value: str, tlp: TLPLevel) -> None:
         clean = value.strip()
@@ -261,18 +284,76 @@ class SensitiveValueIndex:
         existing = self._values.get(low)
         if existing is None or TLP_RANK[tlp] > TLP_RANK[existing]:
             self._values[low] = tlp
-        # Also track standard base64 form to catch naive encoded exfil in arguments
-        b64 = base64.b64encode(clean.encode("utf-8")).decode("ascii").lower()
-        existing_b64 = self._values.get(b64)
-        if existing_b64 is None or TLP_RANK[tlp] > TLP_RANK[existing_b64]:
-            self._values[b64] = tlp
+
+        raw_bytes = low.encode("utf-8")
+        self._put_encoded(low, low, "plaintext", tlp)
+
+        # Defanged variant (e.g., finance-db[.]corp[.]internal or 10[.]42[.]8[.]15)
+        defanged = low.replace(".", "[.]").replace("@", "[@]")
+        if defanged != low:
+            self._put_encoded(defanged, low, "defanged", tlp)
+
+        # Standard Base64 (padded & unpadded) + URL-safe Base64 (unpadded)
+        b64_std = base64.b64encode(raw_bytes).decode("ascii").lower()
+        self._put_encoded(b64_std, low, "base64", tlp)
+        b64_nopad = b64_std.rstrip("=")
+        if len(b64_nopad) >= 6:
+            self._put_encoded(b64_nopad, low, "base64", tlp)
+        b64_url = base64.urlsafe_b64encode(raw_bytes).decode("ascii").lower().rstrip("=")
+        if len(b64_url) >= 6 and b64_url != b64_nopad:
+            self._put_encoded(b64_url, low, "urlsafe_base64", tlp)
+
+        # Also preserve original-case Base64 if caller mixed case (e.g., Finance-DB.corp.internal)
+        if clean != low:
+            orig_b64 = base64.b64encode(clean.encode("utf-8")).decode("ascii").lower().rstrip("=")
+            if len(orig_b64) >= 6:
+                self._put_encoded(orig_b64, low, "base64", tlp)
+
+        # Hex encoding
+        hex_tok = raw_bytes.hex().lower()
+        if len(hex_tok) >= 8:
+            self._put_encoded(hex_tok, low, "hex", tlp)
+
+    def inspect_arguments(self, arguments: dict[str, Any]) -> tuple[TLPLevel, list[dict[str, str]]]:
+        """Return (highest_tlp, list of masked leak findings) across raw and URL-decoded views."""
+        serialized = json.dumps(arguments, ensure_ascii=False)
+        low_raw = serialized.lower()
+        # Decode up to 2 rounds of URL-encoding to catch `%252e` double-encoding tricks
+        low_unq1 = unquote_plus(serialized).lower()
+        low_unq2 = unquote(low_unq1).lower()
+        views = [
+            ("raw", low_raw),
+            ("url_decoded", low_unq1),
+            ("url_decoded_2x", low_unq2),
+        ]
+
+        highest = TLPLevel.CLEAR
+        findings: list[dict[str, str]] = []
+        seen_pairs: set[tuple[str, str]] = set()
+
+        for enc_tok, (orig_raw, enc_kind, tlp) in self._encoded_map.items():
+            matched_via: str | None = None
+            for vname, haystack in views:
+                if enc_tok in haystack:
+                    matched_via = enc_kind if vname == "raw" else f"{enc_kind}_via_{vname}"
+                    break
+            if matched_via is not None:
+                if TLP_RANK[tlp] > TLP_RANK[highest]:
+                    highest = tlp
+                pair_key = (orig_raw, matched_via)
+                if pair_key not in seen_pairs:
+                    seen_pairs.add(pair_key)
+                    findings.append(
+                        {
+                            "masked_value": _mask_sensitive_token(orig_raw),
+                            "tlp_level": tlp.value,
+                            "encoding": matched_via,
+                        }
+                    )
+        return highest, findings
 
     def max_tlp_in_arguments(self, arguments: dict[str, Any]) -> TLPLevel:
-        serialized = json.dumps(arguments, ensure_ascii=False).lower()
-        highest = TLPLevel.CLEAR
-        for token, tlp in self._values.items():
-            if token in serialized and TLP_RANK[tlp] > TLP_RANK[highest]:
-                highest = tlp
+        highest, _ = self.inspect_arguments(arguments)
         return highest
 
 

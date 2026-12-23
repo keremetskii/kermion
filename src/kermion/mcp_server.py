@@ -60,11 +60,12 @@ from .reporting import (
 )
 from .reporting.generator import load_persisted_report_sections
 from .reporting.html_report import render_interactive_html_report
+from .sidecar import SidecarInvestigationKernel
 from .storage import DualGraphStore
 from .vti.poc_vetter import FakePoCScanner
 
 
-SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.2.2"}
+SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.3.0"}
 
 
 def _detect_seed_type(value: str) -> EntityType:
@@ -84,6 +85,118 @@ def _detect_seed_type(value: str) -> EntityType:
 
 # Keep tool descriptions crisp, technical, and clean (zero prompt-injection trigger phrasing)
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "name": "open_investigation",
+        "description": "Open a TLP-tagged Dual-Graph investigation in Bring-Your-Own-MCP Sidecar mode (zero built-in OSINT calls), evaluate Pivot Hygiene on the seed, and record Priority Intelligence Requirements (PIRs).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Human-readable case title."},
+                "objective": {"type": "string", "description": "Investigation objective or primary PIR."},
+                "seed": {"type": "string", "description": "Primary seed observable (IP, domain, CVE, SHA-256, ASN, or campaign name)."},
+                "seed_type": {"type": "string", "description": "Optional explicit entity type (ip, domain, cve, sha256, asn, campaign)."},
+                "tlp": {"type": "string", "enum": ["CLEAR", "GREEN", "AMBER", "AMBER+STRICT", "RED"], "default": "GREEN"},
+                "pirs": {"type": "array", "items": {"type": "string"}, "description": "Optional list of Priority Intelligence Requirements."},
+                "max_hops": {"type": "integer", "default": 2, "minimum": 0, "maximum": 4},
+                "allow_internal_seed": {"type": "boolean", "default": False, "description": "Permit internal RFC1918 IP seeds (strictly blocked from external egress)."},
+            },
+            "required": ["title", "objective", "seed"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "record_evidence",
+        "description": "Ingest structured or raw telemetry returned by ANY external commercial/internal MCP server (Splunk, BigQuery, Sentinel, CrowdStrike, GTIG, Recorded Future) into Kermion's Dual-Graph with ML prompt-injection quarantine, Pivot Hygiene, Admiralty grading, Bell-LaPadula TLP registration, and immutable SHA-256 receipt minting.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "source_name": {"type": "string", "description": "Originating tool or MCP server name (e.g. 'splunk_siem', 'gtig_enterprise', 'crowdstrike_edr')."},
+                "provider_family": {"type": "string", "description": "Canonical provider family for anti-circular corroboration (e.g. 'internal_siem', 'gtig', 'virustotal')."},
+                "admiralty_reliability": {"type": "string", "enum": ["A", "B", "C", "D", "E", "F"], "description": "Source reliability grade (A=internal authoritative, B=trusted commercial TI, C=OSINT)."},
+                "admiralty_grade": {"type": "string", "description": "Optional explicit 2-character Admiralty grade (e.g. 'A1', 'B2', 'C3')."},
+                "tlp": {"type": "string", "enum": ["CLEAR", "GREEN", "AMBER", "AMBER+STRICT", "RED"], "description": "TLP classification of this specific evidence observation."},
+                "network_zone": {"type": "string", "enum": ["internal", "external"], "default": "external"},
+                "query_ref": {"type": "string", "description": "Query string, endpoint URI, or search reference executed on the commercial MCP."},
+                "facts": {"type": "array", "items": {"type": "string"}, "description": "Concise factual statements observed in the telemetry."},
+                "raw_text": {"type": "string", "description": "Optional unstructured text payload for context-aware IOC extraction and ML quarantine."},
+                "raw_payload": {"description": "Optional raw JSON object or list returned by the commercial MCP."},
+                "entities": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "entity_type": {"type": "string"},
+                            "value": {"type": "string"},
+                            "disposition": {"type": "string", "enum": ["confirmed_ioc", "hunting_lead"]},
+                            "attributes": {"type": "object"},
+                        },
+                        "required": ["entity_type", "value"],
+                    },
+                },
+                "relationships": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "source_type": {"type": "string"},
+                            "source_value": {"type": "string"},
+                            "rel_type": {"type": "string"},
+                            "target_type": {"type": "string"},
+                            "target_value": {"type": "string"},
+                            "attributes": {"type": "object"},
+                        },
+                        "required": ["source_type", "source_value", "rel_type", "target_type", "target_value"],
+                    },
+                },
+                "sensitive_tokens": {"type": "array", "items": {"type": "string"}, "description": "Extra confidential tokens (usernames, internal hosts, secret IDs) to protect under Bell-LaPadula egress guard."},
+                "hop_depth": {"type": "integer", "default": 1, "minimum": 0, "maximum": 5},
+            },
+            "required": ["investigation_id", "source_name"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "check_egress_guard",
+        "description": "Run Kermion's Bell-LaPadula cross-server exfiltration gate BEFORE calling another external MCP server; catches plaintext, defanged, URL-encoded, Base64, URL-safe Base64, hex, and RFC1918/metadata leaks.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "target_server_tlp": {"type": "string", "enum": ["CLEAR", "GREEN", "AMBER", "AMBER+STRICT", "RED"], "default": "CLEAR"},
+                "target_server_name": {"type": "string", "default": "external_mcp"},
+                "target_network_zone": {"type": "string", "enum": ["internal", "external"], "default": "external"},
+                "proposed_arguments": {"type": "object", "description": "Exact argument payload intended for the downstream MCP call."},
+            },
+            "required": ["investigation_id", "target_server_tlp", "proposed_arguments"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "retract_evidence",
+        "description": "Perform non-monotonic belief revision: non-destructively tombstone a false-positive EvidenceReceipt, drop its facts/IOCs from active FactSheet, auto-retire dependent RSI lessons, and report whether ACH flipped.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "receipt_id": {"type": "string", "description": "Full receipt UUID or >=8-char prefix."},
+                "reason": {"type": "string", "description": "Why this observation is being retracted (e.g. 'confirmed red-team exercise', 'OSINT false positive')."},
+                "actor": {"type": "string", "default": "analyst"},
+            },
+            "required": ["investigation_id", "receipt_id", "reason"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "get_factsheet",
+        "description": "Retrieve the complete untruncated numbered FactSheet ([F1..Fn]), Confirmed IOCs vs. Unverified Hunting Leads, Pivot Hygiene traps, retracted receipts, ACH verdict, and intelligence gaps for an investigation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"investigation_id": {"type": "string"}},
+            "required": ["investigation_id"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    },
     {
         "name": "investigate_indicator",
         "description": "Start a passive Dual-Graph CTI investigation on a domain, IP, CVE, SHA-256, or ASN, optionally ingesting an advisory text, and return numbered [F#] facts, clean IOCs, filtered CDN traps, and SHA-256 receipts.",
@@ -446,6 +559,14 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 
 PROMPT_DEFINITIONS: list[dict[str, Any]] = [
     {
+        "name": "byo_mcp_investigation",
+        "description": "Bring-Your-Own-MCP Sidecar workflow: use your commercial/internal MCP servers (SIEM/EDR/GTIG) for telemetry while Kermion provides provenance, Bell-LaPadula egress checks, Pivot Hygiene, ACH, belief revision, and ICD 203 linting.",
+        "arguments": [
+            {"name": "seed", "description": "Primary observable or incident ID to investigate", "required": True},
+            {"name": "tlp", "description": "Case TLP handling level (CLEAR, GREEN, AMBER, AMBER+STRICT, RED)", "required": False},
+        ],
+    },
+    {
         "name": "triage_ioc",
         "description": "Full passive CTI triage workflow for a domain, IP, CVE, or hash using Kermion tools + ICD 203 linter gate.",
         "arguments": [
@@ -485,10 +606,12 @@ class KermionMCPServer:
         store: DualGraphStore,
         tlp_max: TLPLevel = TLPLevel.GREEN,
         enable_live_connectors: bool = False,
+        sidecar_only: bool = False,
     ) -> None:
         self.store = store
         self.tlp_max = tlp_max
-        self.enable_live_connectors = enable_live_connectors
+        self.sidecar_only = sidecar_only
+        self.enable_live_connectors = False if sidecar_only else enable_live_connectors
         self.hygiene = PivotHygieneEngine()
         self.frameworks = FrameworkAnalyzer()
         for pack in (build_counter_ai_pack(), build_frontier_ai_threat_pack()):
@@ -502,6 +625,7 @@ class KermionMCPServer:
         self.dreamer = DreamerReflector(store=store)
         self.hypothesis_orchestrator = HypothesisDrivenACHOrchestrator()
         self.fingerprinter = InfraFingerprintEngine()
+        self.sidecar = SidecarInvestigationKernel(store=store)
 
     def _is_tlp_visible(self, item_tlp: TLPLevel) -> bool:
         return TLP_RANK[item_tlp] <= TLP_RANK[self.tlp_max]
@@ -521,13 +645,15 @@ class KermionMCPServer:
 
         try:
             if method == "initialize":
+                info = dict(SERVER_INFO)
+                info["mode"] = "byo_mcp_sidecar" if self.sidecar_only else ("live_osint" if self.enable_live_connectors else "offline_sidecar")
                 result: dict[str, Any] = {
                     "protocolVersion": "2025-11-25",
                     "capabilities": {
                         "tools": {"listChanged": False},
                         "prompts": {"listChanged": False},
                     },
-                    "serverInfo": SERVER_INFO,
+                    "serverInfo": info,
                 }
             elif method == "tools/list":
                 result = {"tools": TOOL_DEFINITIONS}
@@ -554,7 +680,19 @@ class KermionMCPServer:
         return {"isError": True, "content": [{"type": "text", "text": message}]}
 
     def _get_prompt(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        if name == "triage_ioc":
+        if name == "byo_mcp_investigation":
+            seed = str(args.get("seed", "<indicator>"))
+            tlp = str(args.get("tlp", "AMBER"))
+            text = (
+                f"Run a Bring-Your-Own-MCP Sidecar investigation on `{seed}` (`TLP:{tlp}`):\n"
+                f"1. Call `open_investigation(title='Case: {seed}', objective='Investigate {seed}', seed='{seed}', tlp='{tlp}')`.\n"
+                "2. Query your connected internal/commercial MCP servers (SIEM, EDR, GTIG/VT Enterprise, Recorded Future).\n"
+                "3. BEFORE calling any lower-TLP external MCP server, ALWAYS call `check_egress_guard(investigation_id=..., target_server_tlp=..., proposed_arguments=...)` to enforce Bell-LaPadula non-exfiltration.\n"
+                "4. Record every commercial/internal MCP observation into Kermion via `record_evidence` with accurate `provider_family`, `admiralty_reliability` (A=internal EDR/SIEM, B=commercial TI, C=OSINT), `network_zone`, `tlp`, `facts`, `entities`, and `relationships`.\n"
+                "5. Call `propose_hypothesis_driven_step` to identify Information-Gain Gaps; if any lead proves false positive, call `retract_evidence` so FactSheet, RSI lessons, and ACH recompute.\n"
+                "6. Inspect full evidence via `get_factsheet`, run `evaluate_ach_matrix(investigation_id=...)`, validate your BLUF/Key Judgments via `lint_cti_draft(..., save_if_passed=true)`, and export a self-verifying ZIP bundle via `export_evidence_bundle`."
+            )
+        elif name == "triage_ioc":
             ind = str(args.get("indicator", "<indicator>"))
             tlp = str(args.get("tlp", "CLEAR"))
             text = (
@@ -602,6 +740,80 @@ class KermionMCPServer:
         }
 
     def _dispatch_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name == "open_investigation":
+            tlp = TLPLevel(str(args.get("tlp", "GREEN")))
+            if not self._is_tlp_visible(tlp):
+                return self._err(f"Requested TLP:{tlp.value} exceeds this MCP server's ceiling TLP:{self.tlp_max.value}.")
+            res = self.sidecar.open_investigation(
+                title=str(args["title"]),
+                objective=str(args["objective"]),
+                seed_value=str(args["seed"]),
+                seed_type=str(args["seed_type"]) if args.get("seed_type") else None,
+                tlp_level=tlp,
+                pirs=[str(p) for p in (args.get("pirs") or [])],
+                max_hops=int(args.get("max_hops", 2)),
+                allow_internal_seed=bool(args.get("allow_internal_seed", False)),
+            )
+            return self._ok(res)
+
+        if name == "record_evidence":
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            eff_tlp = TLPLevel(str(args["tlp"])) if args.get("tlp") else inv.tlp_level
+            if not self._is_tlp_visible(eff_tlp):
+                return self._err(f"Evidence TLP:{eff_tlp.value} exceeds this MCP server's ceiling TLP:{self.tlp_max.value}.")
+            res = self.sidecar.record_evidence(
+                investigation_id=inv.id,
+                source_name=str(args["source_name"]),
+                provider_family=str(args["provider_family"]) if args.get("provider_family") else None,
+                admiralty_reliability=str(args["admiralty_reliability"]) if args.get("admiralty_reliability") else None,
+                admiralty_grade=str(args["admiralty_grade"]) if args.get("admiralty_grade") else None,
+                tlp_level=eff_tlp,
+                network_zone=str(args.get("network_zone", "external")),
+                query_ref=str(args.get("query_ref", "")),
+                facts=[str(f) for f in (args.get("facts") or [])],
+                raw_text=str(args.get("raw_text", "")),
+                raw_payload=args.get("raw_payload"),
+                entities=list(args.get("entities") or []),
+                relationships=list(args.get("relationships") or []),
+                sensitive_tokens=[str(t) for t in (args.get("sensitive_tokens") or [])],
+                hop_depth=int(args.get("hop_depth", 1)),
+            )
+            return self._ok(res)
+
+        if name == "check_egress_guard":
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            target_tlp = TLPLevel(str(args.get("target_server_tlp", "CLEAR")))
+            res = self.sidecar.check_egress_guard(
+                investigation_id=inv.id,
+                target_server_tlp=target_tlp,
+                proposed_arguments=dict(args.get("proposed_arguments") or {}),
+                target_server_name=str(args.get("target_server_name", "external_mcp")),
+                target_network_zone=str(args.get("target_network_zone", "external")),
+            )
+            return self._ok(res)
+
+        if name == "retract_evidence":
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            res = self.sidecar.retract_evidence(
+                investigation_id=inv.id,
+                receipt_id=str(args["receipt_id"]),
+                reason=str(args["reason"]),
+                actor=str(args.get("actor", "analyst")),
+            )
+            return self._ok(res)
+
+        if name == "get_factsheet":
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            return self._ok(self.sidecar.get_factsheet(inv.id))
+
         if name == "investigate_indicator":
             seed = str(args["seed"]).strip()
             tlp = TLPLevel(str(args.get("tlp", "CLEAR")))
@@ -1532,6 +1744,11 @@ def main() -> None:
     parser.add_argument("--db", default="kermion_data/kermion.db")
     parser.add_argument("--tlp-max", default="GREEN", choices=[t.value for t in TLPLevel])
     parser.add_argument("--live-connectors", action="store_true", help="Enable configured passive OSINT connectors.")
+    parser.add_argument(
+        "--sidecar-only",
+        action="store_true",
+        help="Strict Bring-Your-Own-MCP Sidecar mode: zero outbound OSINT calls; use record_evidence + check_egress_guard alongside your commercial/internal MCP servers.",
+    )
     args = parser.parse_args()
 
     store = DualGraphStore(args.db)
@@ -1539,7 +1756,8 @@ def main() -> None:
         KermionMCPServer(
             store=store,
             tlp_max=TLPLevel(args.tlp_max),
-            enable_live_connectors=bool(args.live_connectors),
+            enable_live_connectors=bool(args.live_connectors) and not bool(args.sidecar_only),
+            sidecar_only=bool(args.sidecar_only),
         ).serve_stdio()
     finally:
         store.close()
