@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 128" width="560" height="128" role="img" aria-label="Kermion — Order out of Chaos">
+  <defs>
+    <linearGradient id="kermionAccent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+    <linearGradient id="kermionNode" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Minimalist emblem: Chaos particles resolving into an ordered dual-graph hexagon -->
+  <g transform="translate(18, 12)">
+    <!-- Subtle outer dark badge plate so logo reads crisply on both GitHub Light and Dark themes -->
+    <rect x="0" y="0" width="104" height="104" rx="22" fill="#0d1117" stroke="url(#kermionAccent)" stroke-width="2"/>
+
+    <!-- Chaotic outer telemetry scatter (left) converging into ordered lattice -->
+    <circle cx="19" cy="30" r="2.2" fill="#64748b" opacity="0.7"/>
+    <circle cx="15" cy="52" r="2.0" fill="#64748b" opacity="0.55"/>
+    <circle cx="21" cy="76" r="2.2" fill="#64748b" opacity="0.7"/>
+    <line x1="21" y1="31" x2="36" y2="39" stroke="#475569" stroke-width="1.1" stroke-dasharray="2 2"/>
+    <line x1="17" y1="52" x2="34" y2="52" stroke="#475569" stroke-width="1.1" stroke-dasharray="2 2"/>
+    <line x1="23" y1="75" x2="36" y2="65" stroke="#475569" stroke-width="1.1" stroke-dasharray="2 2"/>
+
+    <!-- Ordered hexagonal Dual-Graph crystal (center-right) -->
+    <polygon points="56,22 82,37 82,67 56,82 34,67 34,37" fill="none" stroke="url(#kermionAccent)" stroke-width="2.4" stroke-linejoin="round"/>
+    <!-- Internal K-shaped directed provenance vectors -->
+    <line x1="46" y1="36" x2="46" y2="68" stroke="#e2e8f0" stroke-width="3.2" stroke-linecap="round"/>
+    <line x1="47" y1="52" x2="70" y2="36" stroke="url(#kermionNode)" stroke-width="3.0" stroke-linecap="round"/>
+    <line x1="47" y1="52" x2="70" y2="68" stroke="url(#kermionNode)" stroke-width="3.0" stroke-linecap="round"/>
+
+    <!-- Verified graph vertices -->
+    <circle cx="56" cy="22" r="3.2" fill="#38bdf8"/>
+    <circle cx="82" cy="37" r="3.2" fill="#818cf8"/>
+    <circle cx="82" cy="67" r="3.2" fill="#a855f7"/>
+    <circle cx="56" cy="82" r="3.2" fill="#818cf8"/>
+    <circle cx="34" cy="67" r="3.0" fill="#38bdf8"/>
+    <circle cx="34" cy="37" r="3.0" fill="#38bdf8"/>
+    <circle cx="46" cy="52" r="4.0" fill="#f8fafc"/>
+  </g>
+
+  <!-- Wordmark + crisp tagline -->
+  <g transform="translate(144, 24)">
+    <rect x="0" y="0" width="398" height="80" rx="14" fill="#0d1117" stroke="#21262d" stroke-width="1.5"/>
+    <text x="24" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="38" font-weight="800" letter-spacing="6" fill="#f0f6fc">KERMION</text>
+    <text x="26" y="67" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" letter-spacing="1.6" fill="#58a6ff">ORDER OUT OF CHAOS · EVIDENCE-BACKED CTI</text>
+  </g>
+</svg>
