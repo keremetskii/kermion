@@ -2,7 +2,7 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-23
 
 ### Security
 - Enforced per-run 64-bit cryptographic nonce quarantine envelopes (`ADR-001`) stripping attacker-forged boundary tags and bidi Unicode (`src/kermion/policy.py`).
@@ -10,7 +10,11 @@ All notable changes to **Kermion** are documented in this file. Commit history f
 - Added zero-dependency Go 1.22 out-of-process egress proxy sidecar (`go/egress-proxy/`, `CF-021`) with anti-DNS-rebinding `SafeDialContext`, `TLP:RED` network kill-switch, domain allowlist, constant-time auth, and SHA-256 JSONL audit logging.
 
 ### Added
-- **Active Hypothesis-Driven ACH Orchestrator & MCP Workflow (`src/kermion/hypothesis_loop.py`, `llm_planner.py`, `mcp_server.py`):** Synthesizes 3 MECE competing hypotheses from verified `[F#]` facts, ranks `InformationGainGap`s (CDN unwrap, ACH tie-breakers, hunting lead corroboration, Linchpins), wires evidence-gated RSI prior outcomes into `system_dynamic_tail`, embeds `llm_telemetry.json` into ZIP bundles, and adds MCP tools `propose_hypothesis_driven_step`, `export_evidence_bundle`, and `cluster_campaigns` (20 built-in tools).
+- **PostgreSQL 16 Full Parity & 3-Service Docker Compose Stack (`CF-006`, `src/kermion/storage_pg.py`, `Dockerfile`, `docker-compose.yml`):** 100% public method/signature parity with SQLite `DualGraphStore`, full schema migrations (incl. `hop_depth`, `rsi_lessons`, `dreamer_batches`, `payload_canonical`), `open_dual_graph_store()` auto-router, and loopback-hardened Compose stack wiring `Kermion -> Go Egress Proxy + Postgres 16`.
+- **High-Signal Adversary Infrastructure Fingerprinting (`CF-014`, `src/kermion/pivots/fingerprints.py`):** Offline declarative multi-signal profiles for Cobalt Strike, Sliver, Havoc, LummaC2, Evilginx, Tycoon2FA/Salty2FA, ClickFix lures, SOHO ORB relays, and LOTS (`kermion fingerprint` + 21st MCP tool `fingerprint_infrastructure`).
+- **Bi-Temporal Graph Replay Time-Slider (`CF-058`, `src/kermion/reporting/html_report.py`):** Interactive Play/Pause + timeline slider stepping through entity/edge discovery timestamps inside the air-gapped XSS-safe HTML dossier with stable non-jumping node coordinates.
+- **Technical Research Report (`docs/RESEARCH_REPORT.md`):** Publication-grade ablation tables across the 120-case zero-leakage ML cascade, GTIG `ARMORY CASTLE` blind rediscovery, `CF-074` semantic clustering, Track D full-stack replay, and Go/Python trust boundaries.
+- **Active Hypothesis-Driven ACH Orchestrator & MCP Workflow (`src/kermion/hypothesis_loop.py`, `llm_planner.py`, `mcp_server.py`):** Synthesizes 3 MECE competing hypotheses from verified `[F#]` facts, ranks `InformationGainGap`s (CDN unwrap, ACH tie-breakers, hunting lead corroboration, Linchpins), wires evidence-gated RSI prior outcomes into `system_dynamic_tail`, embeds `llm_telemetry.json` into ZIP bundles, and adds MCP tools `propose_hypothesis_driven_step`, `export_evidence_bundle`, `cluster_campaigns`, and `fingerprint_infrastructure` (21 built-in tools).
 - **Semantic Campaign & Frontier AI-Misuse Clustering (`CF-074`, `src/kermion/ml/clustering.py`):** Cohesion-gated multi-view L2 TF-IDF average-linkage clusterer + pluggable dense embeddings hook (`TLP:RED` loopback enforced) with exact ARI (`1.0000`), NMI (`1.0000`), Purity (`1.0000`), False-Merge Rate (`0.0000`), and Singleton Recall (`1.0000`) over a 30-artifact benchmark.
 - **Calibrated Offline Stage-1 ML Injection Detector (`src/kermion/ml/classifier.py`):** Fixed underscore char-split regex & char n-gram sublinear TF scaling and added structural meta-quote/detection-rule awareness with anti-prefix-smuggling guard (zero data leakage), cutting 120-case noisy FPR 4× (`13.33% -> 3.33%`) and lifting offline Stage-1 `F1` (`0.7965 -> 0.8727`) and `PR-AUC` (`0.9444 -> 0.9826`) while keeping 100% of attacks inside Stage-2 cascade coverage.
 - **Track D End-to-End Multi-Step Investigation Replay Benchmark (`src/kermion/evals/replay_benchmark.py`):** 5 full-stack offline replay scenarios (`kermion eval --track replay`, enforced in CI) verifying IOC precision, trap suppression, ACH calibration, prompt-injection defense, AST PoC vetting, DuckDB AI hunting, and ZIP bundle integrity (`5/5` pass in `2.1s`).

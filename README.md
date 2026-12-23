@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/license-Apache--2.0-58a6ff?style=flat-square" alt="Apache-2.0 License" />
   <img src="https://img.shields.io/badge/python-3.11%2B-6366f1?style=flat-square" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/go-1.22%20egress%20proxy-00add8?style=flat-square" alt="Go 1.22 Egress Proxy" />
-  <img src="https://img.shields.io/badge/MCP-20%20tools%20(Zero--LLM--Key)-a855f7?style=flat-square" alt="MCP v2 Server" />
+  <img src="https://img.shields.io/badge/MCP-21%20tools%20(Zero--LLM--Key)-a855f7?style=flat-square" alt="MCP v2 Server" />
   <img src="https://img.shields.io/badge/default-PAP%3APASSIVE__ONLY-3fb950?style=flat-square" alt="Passive Only" />
 </p>
 
@@ -78,7 +78,7 @@ Most "AI Threat Intelligence agents" fail in real SOC and CTI workflows for four
 
 Already using **Claude Code Enterprise**, **Google Gemini CLI**, or **Cursor** at work? You do **not** need a separate LLM API key.
 
-Run Kermion as a local stdio MCP server (`20` deterministic CTI tools + `3` structured analyst prompts) under a hard `--tlp-max` ceiling—your host frontier model handles strategy while Kermion keeps the receipts, enforces hygiene, runs hypothesis-driven ACH gap analysis, clusters campaigns semantically, hunts Parquet telemetry in DuckDB, and exports self-verifying ZIP bundles:
+Run Kermion as a local stdio MCP server (`21` deterministic CTI tools + `3` structured analyst prompts) under a hard `--tlp-max` ceiling—your host frontier model handles strategy while Kermion keeps the receipts, enforces hygiene, runs hypothesis-driven ACH gap analysis, fingerprints C2/AiTM/ClickFix infrastructure, clusters campaigns semantically, hunts Parquet telemetry in DuckDB, and exports self-verifying ZIP bundles:
 
 ```json
 {
@@ -97,11 +97,11 @@ Run Kermion as a local stdio MCP server (`20` deterministic CTI tools + `3` stru
 ```
 
 <details>
-<summary><b>All 20 Built-In MCP Tools</b> (click to expand)</summary>
+<summary><b>All 21 Built-In MCP Tools</b> (click to expand)</summary>
 
 | Category | MCP Tools |
 | :--- | :--- |
-| **Investigation & Dual-Graph** | `investigate_indicator`, `ingest_advisory_text`, `check_pivot_hygiene`, `list_investigations`, `search_intel_graph`, `find_silent_overlaps`, `get_verified_receipts`, `verify_audit_ledger` |
+| **Investigation & Dual-Graph** | `investigate_indicator`, `ingest_advisory_text`, `check_pivot_hygiene`, `fingerprint_infrastructure`, `list_investigations`, `search_intel_graph`, `find_silent_overlaps`, `get_verified_receipts`, `verify_audit_ledger` |
 | **Hypothesis Reasoning & Deliverables** | `propose_hypothesis_driven_step`, `evaluate_ach_matrix`, `evaluate_framework`, `lint_cti_draft`, `export_investigation_artifacts`, `export_evidence_bundle`, `dreamer_reflect` |
 | **Frontier AI Defense, ML & Triage** | `hunt_ai_telemetry_parquet`, `scan_agent_trace`, `cluster_campaigns`, `triage_security_artifact` (`alias \| ssvc \| fake_poc`), `knowledge_lookup` |
 
@@ -140,7 +140,7 @@ sequenceDiagram
     Graph-->>Analyst: Linted ICD 203 Brief + Air-Gapped HTML + Self-Verifying ZIP Bundle
 ```
 
-Deep dives: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (package map, schema, trust boundaries, ADR-001–ADR-006) · [`docs/RSI.md`](docs/RSI.md) (3-loop bounded self-improvement contract) · [`SECURITY.md`](SECURITY.md).
+Deep dives: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (package map, schema, trust boundaries, ADR-001–ADR-006) · [`docs/RESEARCH_REPORT.md`](docs/RESEARCH_REPORT.md) (full ablation tables & methodology) · [`docs/RSI.md`](docs/RSI.md) (3-loop bounded self-improvement contract) · [`SECURITY.md`](SECURITY.md).
 
 ---
 
@@ -264,7 +264,7 @@ kermion serve --db kermion_data/kermion.db
 
 We prefer brutal honesty over launch-day hype:
 
-1. **PostgreSQL Engine Parity (`CF-006`):** Full `sql/schema_postgres.sql` and an initial `psycopg3` async adapter (`storage_pg.py`) exist, but the primary end-to-end engine currently runs on SQLite (`storage.py`); multi-user PostgreSQL parity is `in_progress`.
+1. **PostgreSQL Live Integration Testing:** `PostgresDualGraphStore` (`CF-006`) now implements 100% public method/signature parity with SQLite (`storage_pg.py`) and ships with a 3-service `docker-compose.yml` (`Postgres 16 + Go Egress Proxy + Kermion`), verified via automated contract tests; live multi-worker PostgreSQL stress benchmarks remain planned for `v0.3.0`.
 2. **Offline Stage-1 ML Recall on Subtle Social Engineering & OOD Languages:** Without Stage-2 LLM escalation, the calibrated local Stage-1 injection classifier scores `F1=0.8727` (`3.33%` FPR, `PR-AUC=0.9826`) but still misses subtle bureaucratic pretext attacks and unseen OOD languages (DE/ES/FR) (`20%` FNR). Enable the 2-stage cascade (`F1=0.9917`, `0.00%` bypass) whenever untrusted external text feeds a cloud LLM, and rely on code-level policy gates as the primary security boundary.
 3. **Single-Analyst Local Console:** `src/kermion/web/app.py` is a single-user `127.0.0.1` Flask control plane with bearer auth—not a multi-tenant SaaS portal with RBAC/SSO.
 4. **External OSINT Rate Limits:** Free/keyless OSINT connectors (crt.sh, RDAP, OTX, InternetDB) enforce upstream rate limits; use `OSINTTTLResponseCache` and `NoiseProfile("quiet")` for large batch sweeps.

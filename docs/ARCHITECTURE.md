@@ -62,12 +62,13 @@ flowchart LR
 | :--- | :--- |
 | `src/kermion/engine.py` | Event-driven Planner-Worker loop, Active-SLAM frontier ordering, HITL hints/pause/resume |
 | `src/kermion/storage.py` | Dual-Graph SQLite store, entity canonicalization, Silent Overlaps, SHA-256 audit ledger |
-| `src/kermion/storage_pg.py` | Partial PostgreSQL 16 async adapter (`psycopg3`, full engine parity in progress — `CF-006`) |
+| `src/kermion/storage_pg.py` | Full PostgreSQL 16 parity adapter (`psycopg3`, `CF-006`) + `open_dual_graph_store` factory & 3-service `docker-compose.yml` |
+| `src/kermion/pivots/fingerprints.py` | Declarative C2 (Cobalt Strike, Sliver, Havoc), LummaC2, AiTM (Evilginx/Tycoon2FA), ClickFix, ORB & LOTS fingerprinter (`CF-014`) |
 | `src/kermion/policy.py` | Hard TLP 2.0 / PAP / loopback gates, per-call nonce quarantine, NAT64/6to4/CGNAT/redirect SSRF guards |
 | `src/kermion/hygiene.py` | Deterministic Pivot Hygiene Engine (CDN, sinkhole, parking, commercial VPS `/24`, bulk CA, MISP warninglists) |
 | `src/kermion/llm.py` | Model-agnostic router (Ollama, Gemini, Anthropic, OpenAI/OpenRouter/DeepSeek), FinOps budgets, cache-prefix split, size-only context telemetry |
 | `src/kermion/egress.py` | `NoiseProfile` (`quiet\|balanced\|aggressive`), TLP-safe SQLite disk TTL cache, `AsyncConnectorDispatcher` |
-| `src/kermion/mcp_server.py` | Built-in JSON-RPC 2.0 stdio MCP Server v2 (20 deterministic CTI tools, Zero-LLM-Key mode) |
+| `src/kermion/mcp_server.py` | Built-in JSON-RPC 2.0 stdio MCP Server v2 (21 deterministic CTI tools, Zero-LLM-Key mode) |
 | `src/kermion/mcp_registry.py` & `mcp_transport.py` | External MCP client gateway (TOFU SHA-256 manifest pinning, poisoning scanner, cross-server exfil lattice) |
 | `src/kermion/ach.py`, `hypothesis_loop.py` & `admiralty.py` | Programmatic ACH (diagnosticity, `ABSENT_I`, Linchpin flip-test), active Information-Gain Gap orchestrator & anti-circular Admiralty 6×6 |
 | `src/kermion/reporting/` | 6 CTI StyleProfiles, FactSheet compiler, micro-slot generator, 5-tier Anti-Slop/ICD 203 linter, air-gapped HTML dossier |
