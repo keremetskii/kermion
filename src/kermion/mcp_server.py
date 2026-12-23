@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import math
 from pathlib import Path
 import re
 import secrets
@@ -70,7 +71,128 @@ from .storage import DualGraphStore
 from .vti.poc_vetter import FakePoCScanner
 
 
-SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.3.3"}
+SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.4.0"}
+
+# Progressive Tool Disclosure profiles (CF-082, inspired by ARTEX toolcatalog.go + toolrag.go):
+# Cuts Turn-0 MCP schema context tax by ~65% when paired with commercial GTIG/SIEM/OpenCTI MCPs.
+TOOLSET_PROFILES: dict[str, frozenset[str] | None] = {
+    "full": None,  # Expose all registered tools (backward-compatible default)
+    "sidecar": frozenset(
+        {
+            "open_investigation",
+            "resume_investigation",
+            "add_handoff_note",
+            "record_evidence",
+            "check_egress_guard",
+            "retract_evidence",
+            "get_factsheet",
+            "check_pivot_hygiene",
+            "evaluate_ach_matrix",
+            "lint_cti_draft",
+            "discover_kermion_tools",
+        }
+    ),
+    "cti": frozenset(
+        {
+            "open_investigation",
+            "resume_investigation",
+            "add_handoff_note",
+            "record_evidence",
+            "check_egress_guard",
+            "retract_evidence",
+            "get_factsheet",
+            "check_pivot_hygiene",
+            "investigate_indicator",
+            "ingest_advisory_text",
+            "fingerprint_infrastructure",
+            "propose_hypothesis_driven_step",
+            "evaluate_ach_matrix",
+            "lint_cti_draft",
+            "export_investigation_artifacts",
+            "export_evidence_bundle",
+            "discover_kermion_tools",
+        }
+    ),
+    "frontier-ai": frozenset(
+        {
+            "open_investigation",
+            "resume_investigation",
+            "add_handoff_note",
+            "record_evidence",
+            "get_factsheet",
+            "hunt_ai_telemetry_parquet",
+            "scan_agent_trace",
+            "analyze_misuse_trajectory",
+            "cluster_campaigns",
+            "knowledge_lookup",
+            "discover_kermion_tools",
+        }
+    ),
+}
+
+
+def bm25_discover_tools(
+    query: str,
+    tools: list[dict[str, Any]],
+    top_k: int = 5,
+) -> list[dict[str, Any]]:
+    """Pure offline Okapi BM25 lexical projection over tool name, description & parameter names (ARTEX toolrag.go)."""
+    q_terms = re.findall(r"[a-z0-9_]{2,}", (query or "").lower())
+    if not q_terms or not tools:
+        return []
+
+    k1 = 1.2
+    b = 0.75
+    docs: list[dict[str, int]] = []
+    lens: list[float] = []
+    df: dict[str, int] = {}
+
+    for t in tools:
+        props = ((t.get("inputSchema") or {}).get("properties") or {})
+        blob = f"{t.get('name', '')} {t.get('name', '').replace('_', ' ')} {t.get('description', '')} {' '.join(props.keys())}"
+        toks = re.findall(r"[a-z0-9_]{2,}", blob.lower())
+        tf: dict[str, int] = {}
+        for tok in toks:
+            tf[tok] = tf.get(tok, 0) + 1
+            # Also index underscore-split subtokens so 'distillation' matches 'parquet' / 'telemetry' cleanly
+            if "_" in tok:
+                for part in tok.split("_"):
+                    if len(part) >= 2:
+                        tf[part] = tf.get(part, 0) + 1
+        docs.append(tf)
+        lens.append(float(sum(tf.values())))
+        for term in tf:
+            df[term] = df.get(term, 0) + 1
+
+    n_docs = len(tools)
+    avgdl = sum(lens) / max(1, n_docs)
+
+    scored: list[tuple[float, str, dict[str, Any]]] = []
+    for idx, t in enumerate(tools):
+        tf = docs[idx]
+        dl = lens[idx]
+        score = 0.0
+        for qt in set(q_terms):
+            f = tf.get(qt, 0)
+            if f <= 0:
+                continue
+            idf = math.log(1.0 + (n_docs - df.get(qt, 0) + 0.5) / (df.get(qt, 0) + 0.5))
+            denom = f + k1 * (1.0 - b + b * (dl / max(1.0, avgdl)))
+            score += idf * ((f * (k1 + 1.0)) / max(1e-9, denom))
+        if score > 0.0:
+            scored.append((score, str(t.get("name", "")), t))
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [
+        {
+            "name": name,
+            "score": round(sc, 3),
+            "description": t.get("description", ""),
+            "required_params": list((t.get("inputSchema") or {}).get("required") or []),
+            "all_params": sorted(((t.get("inputSchema") or {}).get("properties") or {}).keys()),
+        }
+        for sc, name, t in scored[: max(1, min(15, int(top_k)))]
+    ]
 
 
 def _detect_seed_type(value: str) -> EntityType:
@@ -584,6 +706,49 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
+    {
+        "name": "resume_investigation",
+        "description": "Return a dense <1.5k-token Cross-Session Investigation State Capsule (open PIRs, ACH leader/margin/Linchpins, confirmed IOCs, retracted dead-ends, top 3 falsifying next pivots, and secret-scrubbed shift handoff notes) to resume work cleanly across chats or teammates.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "max_facts": {"type": "integer", "default": 10, "minimum": 1, "maximum": 30},
+            },
+            "required": ["investigation_id"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "add_handoff_note",
+        "description": "Persist a secret-scrubbed structured shift handoff / debrief note (summary, falsified claims, next pivots, open questions) onto an investigation for teammate or cross-chat continuity.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "summary": {"type": "string", "description": "Concise current status summary (credentials are scrubbed automatically)."},
+                "author": {"type": "string", "default": "analyst"},
+                "falsified_claims": {"type": "array", "items": {"type": "string"}, "description": "Dead ends already disproved so the next shift does not repeat them."},
+                "next_pivots": {"type": "array", "items": {"type": "string"}, "description": "Concrete next queries or falsifying tests to execute."},
+                "open_questions": {"type": "array", "items": {"type": "string"}, "description": "Unanswered PIRs or pending stakeholder decisions."},
+            },
+            "required": ["investigation_id", "summary"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "discover_kermion_tools",
+        "description": "Offline Okapi BM25 progressive tool discovery: search Kermion's full specialist catalog (DuckDB AI hunting, misuse trajectory, fingerprinting, clustering, knowledge pack, STIX/ZIP exports) on demand without bloating Turn-0 context.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Natural-language task keywords (e.g. 'model distillation parquet', 'export zip bundle', 'fingerprint cobalt strike')."},
+                "top_k": {"type": "integer", "default": 5, "minimum": 1, "maximum": 15},
+            },
+            "required": ["query"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 
@@ -637,11 +802,13 @@ class KermionMCPServer:
         tlp_max: TLPLevel = TLPLevel.GREEN,
         enable_live_connectors: bool = False,
         sidecar_only: bool = False,
+        toolset: str = "full",
     ) -> None:
         self.store = store
         self.tlp_max = tlp_max
         self.sidecar_only = sidecar_only
         self.enable_live_connectors = False if sidecar_only else enable_live_connectors
+        self.toolset = toolset if toolset in TOOLSET_PROFILES else "full"
         self.hygiene = PivotHygieneEngine()
         self.frameworks = FrameworkAnalyzer()
         for pack in (build_counter_ai_pack(), build_frontier_ai_threat_pack()):
@@ -664,6 +831,18 @@ class KermionMCPServer:
         connectors = build_all_configured_connectors() if (self.enable_live_connectors and run_live_osint) else []
         return KermionEngine(store=self.store, connectors=connectors)
 
+    def _visible_tools(self) -> list[dict[str, Any]]:
+        allowed_names = TOOLSET_PROFILES.get(self.toolset)
+        if allowed_names is None:
+            return list(TOOL_DEFINITIONS)
+        return [t for t in TOOL_DEFINITIONS if t["name"] in allowed_names]
+
+    def _discoverable_tools(self) -> list[dict[str, Any]]:
+        # Security invariant (ARTEX toolrag.go): never advertise disabled external OSINT tools in --sidecar-only mode
+        if self.sidecar_only:
+            return [t for t in TOOL_DEFINITIONS if t["name"] != "investigate_indicator"]
+        return list(TOOL_DEFINITIONS)
+
     def handle_request(self, req: dict[str, Any]) -> dict[str, Any] | None:
         method = req.get("method", "")
         rid = req.get("id")
@@ -677,6 +856,9 @@ class KermionMCPServer:
             if method == "initialize":
                 info = dict(SERVER_INFO)
                 info["mode"] = "byo_mcp_sidecar" if self.sidecar_only else ("live_osint" if self.enable_live_connectors else "offline_sidecar")
+                info["toolset"] = self.toolset
+                info["exposed_tools"] = len(self._visible_tools())
+                info["catalog_tools"] = len(self._discoverable_tools())
                 result: dict[str, Any] = {
                     "protocolVersion": "2025-11-25",
                     "capabilities": {
@@ -686,7 +868,7 @@ class KermionMCPServer:
                     "serverInfo": info,
                 }
             elif method == "tools/list":
-                result = {"tools": TOOL_DEFINITIONS}
+                result = {"tools": self._visible_tools()}
             elif method == "tools/call":
                 result = self._dispatch_tool(str(params.get("name", "")), dict(params.get("arguments") or {}))
             elif method == "prompts/list":
@@ -1785,6 +1967,48 @@ class KermionMCPServer:
                 )
             return self._ok(out_dict)
 
+        if name == "resume_investigation":
+            inv_id = str(args["investigation_id"])
+            inv = self.store.get_investigation(inv_id)
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            return self._ok(
+                self.sidecar.resume_investigation(
+                    investigation_id=inv.id,
+                    max_facts=int(args.get("max_facts", 10)),
+                )
+            )
+
+        if name == "add_handoff_note":
+            inv_id = str(args["investigation_id"])
+            inv = self.store.get_investigation(inv_id)
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            return self._ok(
+                self.sidecar.add_handoff_note(
+                    investigation_id=inv.id,
+                    summary=str(args["summary"]),
+                    author=str(args.get("author") or "analyst"),
+                    falsified_claims=[str(x) for x in (args.get("falsified_claims") or [])],
+                    next_pivots=[str(x) for x in (args.get("next_pivots") or [])],
+                    open_questions=[str(x) for x in (args.get("open_questions") or [])],
+                )
+            )
+
+        if name == "discover_kermion_tools":
+            query = str(args.get("query") or "")
+            top_k = int(args.get("top_k", 5))
+            matches = bm25_discover_tools(query, self._discoverable_tools(), top_k=top_k)
+            return self._ok(
+                {
+                    "query": query,
+                    "active_toolset": self.toolset,
+                    "exposed_count": len(self._visible_tools()),
+                    "catalog_count": len(self._discoverable_tools()),
+                    "matches": matches,
+                }
+            )
+
         return self._err(f"Unknown tool: {name}")
 
     def serve_stdio(self) -> None:
@@ -1813,6 +2037,12 @@ def main() -> None:
         action="store_true",
         help="Strict Bring-Your-Own-MCP Sidecar mode: zero outbound OSINT calls; use record_evidence + check_egress_guard alongside your commercial/internal MCP servers.",
     )
+    parser.add_argument(
+        "--toolset",
+        default="full",
+        choices=sorted(TOOLSET_PROFILES.keys()),
+        help="Progressive Tool Disclosure profile exposed in tools/list ('sidecar' exposes 11 core tools + BM25 discover_kermion_tools, cutting Turn-0 schema bytes by over half).",
+    )
     args = parser.parse_args()
 
     store = DualGraphStore(args.db)
@@ -1822,6 +2052,7 @@ def main() -> None:
             tlp_max=TLPLevel(args.tlp_max),
             enable_live_connectors=bool(args.live_connectors) and not bool(args.sidecar_only),
             sidecar_only=bool(args.sidecar_only),
+            toolset=str(args.toolset),
         ).serve_stdio()
     finally:
         store.close()

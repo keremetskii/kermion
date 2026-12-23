@@ -44,8 +44,9 @@ from .models import (
     TLPLevel,
     canonical_json_sha256,
     normalize_entity_value,
+    utcnow_iso,
 )
-from .policy import SecurityPolicyEngine, is_plain_rfc1918_ipv4, unwrap_embedded_ipv4
+from .policy import SecurityPolicyEngine, is_plain_rfc1918_ipv4, scrub_secrets, unwrap_embedded_ipv4
 from .reporting.generator import compile_factsheet_from_store
 from .rsi import RSILessonStore
 from .storage import DualGraphStore
@@ -653,4 +654,164 @@ class SidecarInvestigationKernel:
             "silent_overlaps": fs.silent_overlaps,
             "intelligence_gaps": fs.intelligence_gaps,
             "mitigations": fs.mitigations,
+        }
+
+    def add_handoff_note(
+        self,
+        *,
+        investigation_id: str,
+        summary: str,
+        author: str = "analyst",
+        falsified_claims: list[str] | None = None,
+        next_pivots: list[str] | None = None,
+        open_questions: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Record a secret-scrubbed shift handoff / structured debrief note (ARTEX debrief.go contract)."""
+        inv = self.store.get_investigation(investigation_id)
+        if not inv:
+            raise ValueError(f"Investigation '{investigation_id}' not found.")
+
+        clean_summary = scrub_secrets(str(summary or "").strip())[:600]
+        if not clean_summary:
+            raise ValueError("Handoff summary must not be empty.")
+        clean_falsified = [scrub_secrets(str(x).strip())[:300] for x in (falsified_claims or []) if str(x).strip()][:12]
+        clean_pivots = [scrub_secrets(str(x).strip())[:300] for x in (next_pivots or []) if str(x).strip()][:12]
+        clean_questions = [scrub_secrets(str(x).strip())[:300] for x in (open_questions or []) if str(x).strip()][:12]
+        clean_author = scrub_secrets(str(author or "analyst").strip())[:80]
+        ts = utcnow_iso()
+
+        node = self.store.add_exploration_node(
+            investigation_id=inv.id,
+            node_type=ExplorationNodeType.HINT,
+            title=f"Shift Handoff ({clean_author}): {clean_summary[:64]}",
+            status=NodeStatus.COMPLETED,
+            priority=90,
+            hop_depth=0,
+            content={
+                "kind": "shift_handoff",
+                "origin": "human",
+                "author": clean_author,
+                "summary": clean_summary,
+                "falsified_claims": clean_falsified,
+                "next_pivots": clean_pivots,
+                "open_questions": clean_questions,
+                "created_utc": ts,
+            },
+        )
+        self.store.append_audit(
+            event_type="shift_handoff_recorded",
+            actor=clean_author,
+            payload={
+                "node_id": node.id,
+                "falsified_count": len(clean_falsified),
+                "next_pivots_count": len(clean_pivots),
+                "open_questions_count": len(clean_questions),
+            },
+            investigation_id=inv.id,
+        )
+        return {
+            "node_id": node.id,
+            "investigation_id": inv.id,
+            "author": clean_author,
+            "summary": clean_summary,
+            "falsified_claims": clean_falsified,
+            "next_pivots": clean_pivots,
+            "open_questions": clean_questions,
+            "created_utc": ts,
+        }
+
+    def resume_investigation(
+        self,
+        *,
+        investigation_id: str,
+        max_facts: int = 10,
+    ) -> dict[str, Any]:
+        """Return a dense <1.5k-token Cross-Session Investigation State Capsule for instant chat/shift continuity."""
+        inv = self.store.get_investigation(investigation_id)
+        if not inv:
+            raise ValueError(f"Investigation '{investigation_id}' not found.")
+
+        overlaps = self.store.find_silent_overlaps(inv.id)
+        fs = compile_factsheet_from_store(self.store, inv.id, overlaps=overlaps)
+        retracted = self.store.get_retracted_receipts(inv.id)
+        entities = self.store.get_investigation_entities(inv.id)
+        hygiene_traps = [e for e in entities if e.hygiene_status != HygieneAction.ALLOW]
+
+        pirs: list[str] = []
+        for gnode in self.store.get_exploration_nodes(inv.id, ExplorationNodeType.GOAL):
+            if isinstance(gnode.content, dict) and gnode.content.get("pirs"):
+                pirs.extend(str(p) for p in gnode.content["pirs"])
+
+        handoff_notes: list[dict[str, Any]] = []
+        for hnode in self.store.get_exploration_nodes(inv.id, ExplorationNodeType.HINT):
+            c = hnode.content if isinstance(hnode.content, dict) else {}
+            if c.get("kind") == "shift_handoff":
+                handoff_notes.append(
+                    {
+                        "author": c.get("author", "analyst"),
+                        "created_utc": c.get("created_utc", hnode.created_at),
+                        "summary": c.get("summary", ""),
+                        "falsified_claims": c.get("falsified_claims", []),
+                        "next_pivots": c.get("next_pivots", []),
+                        "open_questions": c.get("open_questions", []),
+                    }
+                )
+        handoff_notes = handoff_notes[-4:]
+
+        hyp_step = self._ach_orchestrator.assess_and_propose_step(self.store, inv.id)
+        next_gaps = [
+            {
+                "kind": g.kind,
+                "target": g.target_entity,
+                "priority": g.priority,
+                "question": g.question,
+                "recommended_connectors": g.recommended_connectors[:3],
+            }
+            for g in hyp_step.gaps[:3]
+        ]
+
+        ach_capsule: dict[str, Any] = {
+            "leading_hypothesis": hyp_step.ach.leading_hypothesis.code if hyp_step.ach.leading_hypothesis else None,
+            "leading_statement": hyp_step.ach.leading_hypothesis.statement if hyp_step.ach.leading_hypothesis else None,
+            "margin": hyp_step.margin,
+            "is_tie": hyp_step.ach.is_tie,
+            "confidence_cap": hyp_step.confidence_cap,
+            "linchpins": [lp.explanation for lp in hyp_step.ach.linchpins[:3]],
+        }
+
+        retracted_dead_ends = [
+            {"receipt_id": rid[:12], "reason": meta.get("reason", ""), "retracted_by": meta.get("retracted_by", "")}
+            for rid, meta in list(retracted.items())[:8]
+        ]
+
+        return {
+            "capsule_schema": "kermion.state_capsule.v1",
+            "investigation_id": inv.id,
+            "title": inv.title,
+            "objective": inv.objective,
+            "status": inv.status,
+            "tlp": inv.tlp_level.value,
+            "pap": inv.pap_mode.value,
+            "pirs": list(dict.fromkeys(pirs)),
+            "counts": {
+                "active_facts": len(fs.facts),
+                "confirmed_iocs": len(fs.indicators),
+                "hunting_leads": len(fs.hunting_leads),
+                "hygiene_traps_blocked": len(hygiene_traps),
+                "retracted_receipts": len(retracted),
+                "silent_overlaps": len(overlaps),
+            },
+            "confirmed_iocs": [
+                {"type": i.ioc_type, "defanged": i.display_value, "role": i.role, "fact_ids": i.fact_ids[:2]}
+                for i in fs.indicators[:12]
+            ],
+            "top_facts": [
+                {"id": f.id, "admiralty": f.admiralty_grade, "source": f.source_name, "text": f.text[:220]}
+                for f in fs.facts[-max(1, int(max_facts)):]
+            ],
+            "ach_state": ach_capsule,
+            "retracted_dead_ends": retracted_dead_ends,
+            "recommended_next_pivots": next_gaps,
+            "handoff_notes": handoff_notes,
+            "silent_overlaps": fs.silent_overlaps[:5],
         }
