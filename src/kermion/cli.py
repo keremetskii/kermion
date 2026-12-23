@@ -990,5 +990,76 @@ def knowledge_cmd(query: str, source: str | None, limit: int, verify_only: bool,
             click.echo(f"  Mitigate: {e.mitigations[0]}")
 
 
+@main.command("dreamer")
+@click.argument("investigation_id")
+@click.option("--db", default="kermion_data/kermion.db", help="Path to Kermion SQLite DB.")
+@click.option("--max-proposals", default=6, show_default=True, help="Cap proposals (max 6).")
+@click.option("--json-out", is_flag=True, help="Output Dreamer candidate batch as JSON.")
+def dreamer_cmd(investigation_id: str, db: str, max_proposals: int, json_out: bool) -> None:
+    """Run tool-free background Dreamer consolidation over an investigation (writes candidate-only staging batch)."""
+    import json as _json
+
+    from .dreamer import DreamerReflector
+
+    store = DualGraphStore(db)
+    try:
+        dreamer = DreamerReflector(store=store)
+        batch = dreamer.reflect(investigation_id, use_llm=False, max_proposals=max_proposals)
+        if json_out:
+            click.echo(_json.dumps(batch.to_dict(), indent=2))
+            return
+        click.echo(f"Dreamer Batch {batch.batch_id[:8]} ({batch.mode}) — {len(batch.proposals)} candidate proposal(s):")
+        for p in batch.proposals:
+            cites = " ".join(f"[{fid}]" for fid in p.source_fact_ids) or "—"
+            rel = f" ({p.relation_type})" if p.relation_type else ""
+            click.echo(f"  - [{p.kind}{rel}] {p.summary} {cites}")
+    finally:
+        store.close()
+
+
+@main.command("rsi-lessons")
+@click.option("--db", default="kermion_data/kermion.db", help="Path to Kermion SQLite DB.")
+@click.option("--extract", "extract_inv_id", default=None, help="Extract evidence-gated lessons from an investigation ID.")
+@click.option("--retract-receipt", default=None, help="Retract an EvidenceReceipt ID and auto-retire unsupported lessons.")
+@click.option("--mode", type=click.Choice(["off", "shadow", "inject"]), default=None, help="Preview lesson selection under mode.")
+@click.option("--json-out", is_flag=True, help="Output lessons as JSON.")
+def rsi_lessons_cmd(
+    db: str,
+    extract_inv_id: str | None,
+    retract_receipt: str | None,
+    mode: str | None,
+    json_out: bool,
+) -> None:
+    """Inspect, extract, or retract evidence-gated RSI shadow lessons."""
+    import json as _json
+
+    from .rsi import RSILessonStore, resolve_rsi_mode
+
+    store = DualGraphStore(db)
+    try:
+        rsi = RSILessonStore(store=store)
+        if extract_inv_id:
+            admitted = rsi.extract_from_investigation(extract_inv_id)
+            click.echo(f"Extracted {len(admitted)} evidence-gated lesson(s) from investigation {extract_inv_id[:8]}.")
+        if retract_receipt:
+            retired = rsi.retract_evidence(retract_receipt)
+            click.echo(f"Retracted receipt {retract_receipt[:8]}; auto-retired {len(retired)} lesson(s).")
+        if mode is not None:
+            block, selected, active_mode = rsi.select_and_render_block(investigation_id="cli_preview", mode=mode)
+            click.echo(f"Mode={active_mode} | selected={len(selected)} | rendered_chars={len(block)}")
+            if block:
+                click.echo(block)
+            return
+        lessons = rsi.list_lessons(status=None)
+        if json_out:
+            click.echo(_json.dumps({"mode": resolve_rsi_mode(), "lessons": [l.to_dict() for l in lessons]}, indent=2))
+            return
+        click.echo(f"RSI Lessons (env mode={resolve_rsi_mode()}, total={len(lessons)}):")
+        for les in lessons:
+            click.echo(f"  - [{les.status}|sup={les.support_count}|{les.domain_tag}] {les.cue} => {les.action}")
+    finally:
+        store.close()
+
+
 if __name__ == "__main__":
     main()

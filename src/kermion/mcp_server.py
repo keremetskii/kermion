@@ -25,6 +25,7 @@ from typing import Any
 from .ach import ACHEngine, ACHEvidenceItem, ACHHypothesis
 from .aliases import AliasResolver
 from .connectors.tier1_osint import build_all_configured_connectors
+from .dreamer import DreamerReflector
 from .engine import KermionEngine
 from .env import load_dotenv_if_present
 from .exporters import (
@@ -308,6 +309,19 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
+    {
+        "name": "dreamer_reflect",
+        "description": "Run Kermion's strictly tool-free Dreamer consolidation reflector over a stored investigation, returning <=6 candidate-only proposals with verbatim evidence excerpts (never mutates Threat Reality Graph).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "max_proposals": {"type": "integer", "default": 6, "minimum": 1, "maximum": 6},
+            },
+            "required": ["investigation_id"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
 ]
 
 
@@ -366,6 +380,7 @@ class KermionMCPServer:
         self.poc_scanner = FakePoCScanner()
         self.trace_analyzer = AdversarialAgentTraceAnalyzer()
         self.knowledge = KnowledgePack()
+        self.dreamer = DreamerReflector(store=store)
 
     def _is_tlp_visible(self, item_tlp: TLPLevel) -> bool:
         return TLP_RANK[item_tlp] <= TLP_RANK[self.tlp_max]
@@ -940,6 +955,14 @@ class KermionMCPServer:
                     "hits": [h.to_dict() for h in hits],
                 }
             )
+
+        if name == "dreamer_reflect":
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            max_p = int(args.get("max_proposals", 6))
+            batch = self.dreamer.reflect(inv.id, use_llm=False, max_proposals=max_p)
+            return self._ok(batch.to_dict())
 
         return self._err(f"Unknown tool: {name}")
 
