@@ -65,12 +65,17 @@ def _is_unverified_hunting_lead(entity: Any, min_hop: int) -> bool:
         return False
     if attrs.get("corroborated"):
         return False
+    # Independent high-signal non-OTX hits always promote a hunting lead
     if (
         int(attrs.get("vt_malicious", 0) or 0) > 0
-        or int(attrs.get("otx_pulse_count", 0) or 0) > 0
         or int(attrs.get("malwarebazaar_hits", 0) or 0) > 0
         or int(attrs.get("threatfox_hits", 0) or 0) > 0
     ):
+        return False
+    # Anti-circular C3 rule: an OTX pulse hit promotes a hunting lead ONLY when it did not
+    # originate solely from OTX itself (e.g. promotes a Shodan neighbor, blocks OTX-on-OTX echo).
+    origin_src = str(attrs.get("source") or "").lower()
+    if int(attrs.get("otx_pulse_count", 0) or 0) > 0 and not origin_src.startswith("otx_"):
         return False
     return True
 

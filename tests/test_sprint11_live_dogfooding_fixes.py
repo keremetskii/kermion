@@ -650,3 +650,131 @@ def test_bug6_and_bug7_worker_error_telemetry_dreamer_filters_diamond_victim_ssv
             assert al["matched"] is True
     finally:
         store.close()
+
+
+def test_v022_p0_secret_redaction_monotonic_corroboration_anti_circular_otx_html_defang_and_sni_profile(tmp_path: Path) -> None:
+    from kermion.models import EvidenceReceipt
+    from kermion.pivots import InfraFingerprintEngine, InfraObservation
+
+    # 1. P0 Secret Redaction in worker_errors & audit_ledger + status='failed' on 100% failure
+    class _LeakySecretConnector(BaseConnector):
+        name = "shodan_api"
+        supported_entity_types = (EntityType.IP,)
+        is_external = False
+
+        def fetch(self, entity_type: EntityType, value: str) -> ConnectorResult:
+            raise ConnectionError(
+                "HTTPSConnectionPool: Max retries exceeded with url: "
+                "/shodan/host/149.248.11.71?key=LIVE_SECRET_KEY_ABC123&token=TOK999"
+            )
+
+    store = DualGraphStore(tmp_path / "v022.db")
+    try:
+        eng = KermionEngine(store=store, connectors=[_LeakySecretConnector()])
+        inv = eng.start_investigation(
+            title="P0 Secret Scrub & Integrity",
+            objective="Investigate 149.248.11.71 and decoy 104.21.14.12 safely.",
+            seed_type=EntityType.IP,
+            seed_value="149.248.11.71",
+            tlp_level=TLPLevel.GREEN,
+        )
+        summary = eng.run_autonomous_loop(inv.id)
+        assert summary.investigation.status == "failed"
+        assert summary.connectors_failed == 1
+        err_msg = summary.worker_errors[0]["error"]
+        assert "LIVE_SECRET_KEY_ABC123" not in err_msg
+        assert "TOK999" not in err_msg
+        assert "key=REDACTED" in err_msg and "token=REDACTED" in err_msg
+        audit_payloads = [
+            r["payload_json"] for r in store.conn.execute("SELECT payload_json FROM audit_ledger").fetchall()
+        ]
+        assert not any("LIVE_SECRET_KEY_ABC123" in p or "TOK999" in p for p in audit_payloads)
+
+        # 2. P1 Monotonic corroboration: hunting_lead write MUST NOT downgrade confirmed_ioc!
+        sha_confirmed = "dfb37247" + "c" * 56
+        store.upsert_entity(
+            EntityType.SHA256,
+            sha_confirmed,
+            attributes={"corroborated": True, "entity_disposition": "confirmed_ioc", "malwarebazaar_hits": 1},
+        )
+        downgraded = store.upsert_entity(
+            EntityType.SHA256,
+            sha_confirmed,
+            attributes={"corroborated": False, "entity_disposition": "hunting_lead", "source": "otx_pulse_cooccurrence"},
+        )
+        assert downgraded.attributes["corroborated"] is True
+        assert downgraded.attributes["entity_disposition"] == "confirmed_ioc"
+
+        # 3. P1 Anti-circular OTX self-promotion + Dreamer provider-family deduplication
+        sha_otx_only = "e28a96f9" + "d" * 56
+        otx_only_ent = store.upsert_entity(
+            EntityType.SHA256,
+            sha_otx_only,
+            attributes={
+                "source": "otx_pulse_cooccurrence",
+                "entity_disposition": "hunting_lead",
+                "corroborated": False,
+                "otx_pulse_count": 4,
+            },
+        )
+        r_otx1 = EvidenceReceipt.mint(
+            investigation_id=inv.id,
+            source_name="alienvault_otx",
+            source_reliability="C",
+            query_ref="otx://ip/149.248.11.71",
+            raw_payload={"pulse_count": 4},
+            root_origin_id="otx:149.248.11.71",
+        )
+        r_otx2 = EvidenceReceipt.mint(
+            investigation_id=inv.id,
+            source_name="alienvault_otx",
+            source_reliability="C",
+            query_ref=f"otx://file/{sha_otx_only}",
+            raw_payload={"pulse_count": 4},
+            root_origin_id=f"otx:{sha_otx_only}",
+        )
+        store.save_receipt(r_otx1)
+        store.save_receipt(r_otx2)
+        fn1 = store.add_exploration_node(
+            inv.id, ExplorationNodeType.FACT, "OTX 1", content={"facts": ["OTX pulse 1"]}, evidence_receipt_id=r_otx1.id
+        )
+        fn2 = store.add_exploration_node(
+            inv.id, ExplorationNodeType.FACT, "OTX 2", content={"facts": ["OTX pulse 2"]}, evidence_receipt_id=r_otx2.id
+        )
+        store.anchor_entity(inv.id, fn1.id, otx_only_ent.id, hop_depth=1)
+        store.anchor_entity(inv.id, fn2.id, otx_only_ent.id, hop_depth=1)
+
+        fs = compile_factsheet_from_store(store, inv.id)
+        assert sha_otx_only not in {i.technical_value for i in fs.indicators}
+        assert sha_otx_only in {l.technical_value for l in fs.hunting_leads}
+
+        batch = DreamerReflector(store=store).reflect(inv.id, use_llm=False)
+        assert not any(sha_otx_only in p.summary and p.relation_type == "supports" for p in batch.proposals)
+
+        # 4. P1 HTML Dossier defangs Objective subtitle AND Goal lineage title (+ LF byte consistency!)
+        srv = KermionMCPServer(store=store, tlp_max=TLPLevel.GREEN)
+        html_path = tmp_path / "clean_dossier.html"
+        exp = _rpc(
+            srv,
+            "tools/call",
+            {"name": "export_investigation_artifacts", "arguments": {"investigation_id": inv.id, "format": "html", "out_path": str(html_path)}},
+        )["structuredContent"]
+        raw_bytes = html_path.read_bytes()
+        assert len(raw_bytes) == exp["html_bytes"]
+        html_text = raw_bytes.decode("utf-8")
+        assert "<strong>Objective:</strong> Investigate 149[.]248[.]11[.]71 and decoy 104[.]21[.]14[.]12" in html_text
+        assert "Goal: Investigate 149[.]248[.]11[.]71 and decoy 104[.]21[.]14[.]12" in html_text
+        assert "<strong>Objective:</strong> Investigate 149.248.11.71" not in html_text
+
+        # 5. P2 SNI Brand Impersonation on Commercial VPS profile (0 FP on authentic Microsoft ASN!)
+        fp_eng = InfraFingerprintEngine()
+        hit = fp_eng.evaluate(
+            InfraObservation(target="149.248.11.71", tls_subject="CN=www.microsoft.com", org="Vultr Holdings, LLC")
+        )
+        assert any(m.profile_id == "infra_sni_brand_impersonation_vps" for m in hit)
+        benign = fp_eng.evaluate(
+            InfraObservation(target="20.112.250.133", tls_subject="CN=www.microsoft.com", org="Microsoft Corporation")
+        )
+        assert not any(m.profile_id == "infra_sni_brand_impersonation_vps" for m in benign)
+    finally:
+        store.close()

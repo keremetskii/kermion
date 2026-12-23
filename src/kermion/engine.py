@@ -13,6 +13,7 @@ Key architectural properties inherited from ARTEX & adapted for defensive CTI:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from typing import Any
 
 from .ach import ACHEngine, ACHEvaluation, ACHEvaluation as _ACHEval, ACHEvidenceItem, ACHHypothesis
@@ -33,6 +34,17 @@ from .models import (
 )
 from .policy import SecurityPolicyEngine
 from .storage import DualGraphStore, SilentOverlap
+
+
+_URL_SECRET_RE = re.compile(
+    r"([?&](?:key|api_key|apikey|token|access_token|secret|auth|password)=)[^&\s'\"\)\],]+",
+    re.I,
+)
+
+
+def redact_error_secrets(text: str) -> str:
+    """Scrub API keys and secrets from URL query parameters inside exception strings."""
+    return _URL_SECRET_RE.sub(r"\1REDACTED", text)
 
 
 @dataclass
@@ -566,18 +578,19 @@ class KermionEngine:
                                 tlp=inv.tlp_level,
                             )
                 except Exception as exc:
+                    safe_err = redact_error_secrets(str(exc))
                     connectors_failed += 1
                     worker_errors.append(
                         {
                             "connector": connector.name,
                             "target": entity.canonical_value,
-                            "error": str(exc)[:240],
+                            "error": safe_err[:240],
                         }
                     )
                     self.store.append_audit(
                         event_type="worker_error",
                         actor=f"worker:{connector.name}",
-                        payload={"target": entity.canonical_value, "error": str(exc)},
+                        payload={"target": entity.canonical_value, "error": safe_err},
                         investigation_id=inv.id,
                     )
                     intents_run += 1
@@ -679,9 +692,14 @@ class KermionEngine:
             if not dispatched:
                 break
 
-        final_status = "paused" if inv.status == "paused" else (
-            "budget_exhausted" if intents_run >= inv.max_intents else "completed"
-        )
+        if inv.status == "paused":
+            final_status = "paused"
+        elif connectors_attempted > 0 and connectors_succeeded == 0 and connectors_failed == connectors_attempted:
+            final_status = "failed"
+        elif intents_run >= inv.max_intents:
+            final_status = "budget_exhausted"
+        else:
+            final_status = "completed"
         self.store.update_investigation_status(inv.id, final_status, intents_executed=intents_run)
         inv = self.store.get_investigation(inv.id)
         assert inv is not None

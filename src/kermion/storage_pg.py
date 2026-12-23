@@ -246,7 +246,18 @@ class PostgresDualGraphStore:
                     pivot_quality_score = EXCLUDED.pivot_quality_score,
                     hygiene_status = EXCLUDED.hygiene_status,
                     hygiene_reason = COALESCE(EXCLUDED.hygiene_reason, entities.hygiene_reason),
-                    attributes = entities.attributes || EXCLUDED.attributes,
+                    attributes = (entities.attributes || EXCLUDED.attributes)
+                        || CASE
+                            WHEN (entities.attributes->>'corroborated') = 'true'
+                            THEN '{"corroborated": true}'::jsonb
+                            ELSE '{}'::jsonb
+                           END
+                        || CASE
+                            WHEN entities.attributes->>'entity_disposition' = 'confirmed_ioc'
+                             AND EXCLUDED.attributes->>'entity_disposition' = 'hunting_lead'
+                            THEN '{"entity_disposition": "confirmed_ioc"}'::jsonb
+                            ELSE '{}'::jsonb
+                           END,
                     last_observed_at = EXCLUDED.last_observed_at
                 RETURNING id::text, entity_type, canonical_value, display_label, tlp_level,
                           pivot_quality_score, hygiene_status, hygiene_reason, attributes,

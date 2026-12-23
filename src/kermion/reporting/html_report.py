@@ -161,9 +161,11 @@ def render_interactive_html_report(
     fs = compile_factsheet_from_store(store, inv.id, ach=ach, overlaps=overlaps)
     used_profile = profile or get_builtin_profile("campaign_attribution")
     merged_sections = {**load_persisted_report_sections(store, inv.id), **(custom_sections or {})}
-    gen_report = report or MicroSlotReportGenerator().generate(
+    gen_helper = MicroSlotReportGenerator()
+    gen_report = report or gen_helper.generate(
         fs, used_profile, custom_sections=merged_sections or None
     )
+    safe_objective = gen_helper._defang_objective_text(inv.objective, fs, used_profile)
 
     entities = store.get_investigation_entities(inv.id)
     rels = store.get_investigation_relationships(inv.id)
@@ -287,13 +289,14 @@ def render_interactive_html_report(
             f"</tr>"
         )
 
-    # Build Exploration Lineage HTML
+    # Build Exploration Lineage HTML (defang live IPs/URLs inside Goal & node titles!)
     exp_rows: list[str] = []
     for n in exp_nodes[:60]:
+        safe_title = gen_helper._defang_objective_text(n.title, fs, used_profile)
         exp_rows.append(
             f'<div class="lineage-item">'
             f'<span class="pill">{html.escape(n.node_type.value.upper())}</span> '
-            f'<strong>{html.escape(n.title)}</strong> '
+            f'<strong>{html.escape(safe_title)}</strong> '
             f'<span class="muted">(hop {n.hop_depth} · {html.escape(n.admiralty_grade or "—")})</span>'
             f"</div>"
         )
@@ -395,7 +398,7 @@ def render_interactive_html_report(
       </div>
     </div>
     <h1>{html.escape(inv.title)}</h1>
-    <p class="subtitle"><strong>Objective:</strong> {html.escape(inv.objective)} · <strong>Case ID:</strong> <code>{html.escape(inv.id[:8])}</code> · <strong>Generated (UTC):</strong> <code>{html.escape(fs.generated_utc)}</code></p>
+    <p class="subtitle"><strong>Objective:</strong> {html.escape(safe_objective)} · <strong>Case ID:</strong> <code>{html.escape(inv.id[:8])}</code> · <strong>Generated (UTC):</strong> <code>{html.escape(fs.generated_utc)}</code></p>
   </header>
 
   {inj_banner}

@@ -241,7 +241,7 @@ class DreamerReflector:
             if ent.entity_type == EntityType.CPE:
                 continue
             rec_ids = _entity_receipt_ids(ent.id)
-            pos_roots: set[str] = set()
+            pos_providers: set[str] = set()
             pos_fids: list[str] = []
             for rid in rec_ids:
                 rec = receipt_by_id.get(rid)
@@ -249,11 +249,13 @@ class DreamerReflector:
                     continue
                 rec_facts = facts_by_receipt_sha.get(rec.content_sha256, [])
                 if _is_positive_corroborating_receipt(rec, [rf.text for rf in rec_facts]):
-                    pos_roots.add(rec.root_origin_id)
+                    # Count distinct provider families (not distinct otx:<val> queries from the same C3 source!)
+                    provider_key = (rec.source_name or rec.root_origin_id.split(":", 1)[0]).strip().lower()
+                    pos_providers.add(provider_key)
                     for rf in rec_facts:
                         if rf.id not in pos_fids:
                             pos_fids.append(rf.id)
-            if len(pos_roots) >= 2:
+            if len(pos_providers) >= 2:
                 fids = pos_fids[:2] or [f.id for f in fs.facts if ent.canonical_value.lower() in f.text.lower()][:2]
                 excerpt = fact_by_id[fids[0]].text[:160] if fids and fids[0] in fact_by_id else ent.canonical_value
                 target_label = "corroborated infrastructure context" if ent.entity_type == EntityType.ASN else "high-confidence IOC promotion"
@@ -264,7 +266,8 @@ class DreamerReflector:
                         relation_type="supports",
                         summary=(
                             f"Entity '{ent.canonical_value}' ({ent.entity_type.value}) is corroborated across "
-                            f"{len(pos_roots)} independent positive root origins; candidate for {target_label}."
+                            f"{len(pos_providers)} independent positive providers ({', '.join(sorted(pos_providers)[:4])}); "
+                            f"candidate for {target_label}."
                         ),
                         source_fact_ids=fids,
                         verbatim_excerpt=excerpt,

@@ -298,6 +298,21 @@ class DualGraphStore:
         if row:
             existing_attrs = json.loads(row["attributes_json"])
             merged_attrs = {**existing_attrs, **attrs}
+            # Monotonic corroboration invariant: a later speculative hunting_lead write
+            # MUST NEVER downgrade an already corroborated / confirmed_ioc entity!
+            if existing_attrs.get("corroborated") is True:
+                merged_attrs["corroborated"] = True
+            if (
+                existing_attrs.get("entity_disposition") == "confirmed_ioc"
+                and attrs.get("entity_disposition") == "hunting_lead"
+            ):
+                merged_attrs["entity_disposition"] = "confirmed_ioc"
+            if (
+                existing_attrs.get("source")
+                and attrs.get("entity_disposition") == "hunting_lead"
+                and existing_attrs.get("corroborated") is True
+            ):
+                merged_attrs["source"] = existing_attrs["source"]
             # Preserve stricter hygiene status if already blocked/rerouted unless newly updated
             self.conn.execute(
                 """

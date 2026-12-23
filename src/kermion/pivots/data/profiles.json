@@ -118,5 +118,17 @@
       {"field": "urls", "match_type": "regex", "pattern": "(?:api\\.telegram\\.org/bot\\d+:[A-Za-z0-9_-]+|discord(?:app)?\\.com/api/webhooks/\\d+/)", "weight": 65, "label": "Telegram Bot API or Discord Webhook C2/exfiltration endpoint"},
       {"field": "urls", "match_type": "regex", "pattern": "(?:\\.workers\\.dev/|\\.pages\\.dev/|\\.trycloudflare\\.com/|\\.ngrok-free\\.app/)", "weight": 45, "label": "Ephemeral SaaS tunnel / Cloudflare Workers staging URL"}
     ]
+  },
+  {
+    "profile_id": "infra_sni_brand_impersonation_vps",
+    "family": "SNI-Gated TLS Brand Masquerading on Commercial VPS (e.g. REALITY / Edge C2)",
+    "category": "c2_stealth_proxy",
+    "min_score": 50,
+    "mitre_attack_ids": ["T1573.002", "T1090", "T1036"],
+    "recommended_pivots": ["pivot_by_tls_cert_thumbprint", "correlate_ssh_host_key_and_jarm"],
+    "signals": [
+      {"field": "tls_subject", "match_type": "regex", "pattern": "(?:CN=(?:www\\.)?(?:microsoft|google|apple|amazon|cloudflare|office|bing)\\.com\\b)", "weight": 30, "label": "Major-brand TLS certificate CN masqueraded on third-party host"},
+      {"field": "org", "match_type": "regex", "pattern": "(?:vultr|choopa|hetzner|digitalocean|ovh|linode|contabo|scaleway|m247|datacamp)", "weight": 25, "label": "Multi-tenant commercial VPS hosting provider (non-brand ASN)"}
+    ]
   }
 ]

@@ -64,7 +64,7 @@ from .storage import DualGraphStore
 from .vti.poc_vetter import FakePoCScanner
 
 
-SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.2.1"}
+SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.2.2"}
 
 
 def _detect_seed_type(value: str) -> EntityType:
@@ -655,9 +655,10 @@ class KermionMCPServer:
                     "hunting_leads": [
                         {"type": ld.ioc_type, "defanged": ld.display_value, "role": ld.role} for ld in fs.hunting_leads[:25]
                     ],
+                    "facts_total": len(fs.facts),
                     "facts": [
                         {"id": f.id, "source": f.source_name, "admiralty": f.admiralty_grade, "text": f.text}
-                        for f in fs.facts[:25]
+                        for f in fs.facts[:50]
                     ],
                 }
             )
@@ -904,10 +905,13 @@ class KermionMCPServer:
             if out_path_raw:
                 out_p = Path(str(out_path_raw))
                 out_p.parent.mkdir(parents=True, exist_ok=True)
-                if isinstance(content, dict):
-                    out_p.write_text(json.dumps(content, indent=2, ensure_ascii=False), encoding="utf-8")
-                else:
-                    out_p.write_text(str(content), encoding="utf-8")
+                rendered_text = (
+                    json.dumps(content, indent=2, ensure_ascii=False)
+                    if isinstance(content, dict)
+                    else str(content)
+                )
+                with out_p.open("w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(rendered_text)
                 written_to = str(out_p.resolve())
 
             payload: dict[str, Any] = {

@@ -611,9 +611,9 @@ class AlienVaultOTXConnector(BaseConnector):
             "otx_unique_pulse_count": len(unique_pulse_names),
             "otx_pulses": pulse_names,
         }
-        if pulses:
-            otx_meta["corroborated"] = True
-            otx_meta["entity_disposition"] = "confirmed_ioc"
+        # Note: Do NOT unilaterally set corroborated=True here — OTX is a single C3 community feed,
+        # so an entity discovered via OTX pulse co-occurrence / pDNS must still require an independent
+        # non-OTX provider (VT/MalwareBazaar/ThreatFox) to promote out of Unverified Hunting Leads.
         entities: list[tuple[EntityType, str, dict[str, Any]]] = [(entity_type, value, otx_meta)]
         rels: list[tuple[EntityType, str, RelationshipType, EntityType, str, dict[str, Any]]] = []
         cve_re = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.I)
