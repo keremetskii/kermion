@@ -250,6 +250,145 @@ def export_stix21_bundle(store: DualGraphStore, investigation_id: str) -> str:
     return bundle.serialize(pretty=True)
 
 
+def import_stix21_bundle(
+    store: DualGraphStore,
+    investigation_id: str,
+    stix_json: str | dict[str, Any],
+    source_label: str = "stix21_import",
+) -> dict[str, int]:
+    """Deterministically import an OASIS STIX 2.1 JSON bundle into Kermion's Dual-Graph with SHA-256 receipt."""
+    from .admiralty import lookup_source_reliability
+    from .hygiene import PivotHygieneEngine
+    from .models import EvidenceReceipt, NodeStatus, RelationshipType
+
+    inv = store.get_investigation(investigation_id)
+    if not inv:
+        raise ValueError(f"Investigation {investigation_id} not found.")
+
+    bundle_data = json.loads(stix_json) if isinstance(stix_json, str) else dict(stix_json)
+    objs = bundle_data.get("objects", [])
+    if not isinstance(objs, list):
+        raise ValueError("Invalid STIX 2.1 bundle: missing 'objects' list.")
+
+    receipt = EvidenceReceipt.mint(
+        investigation_id=inv.id,
+        source_name="stix21_import",
+        source_reliability=lookup_source_reliability("sandbox_json_ingest"),
+        query_ref=f"stix21://{source_label}",
+        raw_payload={"source_label": source_label, "object_count": len(objs), "bundle_id": bundle_data.get("id")},
+        tlp_level=inv.tlp_level,
+        root_origin_id=f"stix21:{bundle_data.get('id') or source_label}",
+        tainted_untrusted=True,
+    )
+    store.save_receipt(receipt)
+
+    hygiene = PivotHygieneEngine()
+    stix_id_to_entity: dict[str, EntityRecord] = {}
+    entities_imported = 0
+    rels_imported = 0
+
+    fact_node = store.add_exploration_node(
+        investigation_id=inv.id,
+        node_type=ExplorationNodeType.FACT,
+        title=f"STIX 2.1 Bundle Import: {source_label}",
+        status=NodeStatus.COMPLETED,
+        hop_depth=0,
+        content={"facts": [f"Imported STIX 2.1 bundle '{source_label}' containing {len(objs)} object(s)."]},
+        admiralty_grade="B2",
+        evidence_receipt_id=receipt.id,
+    )
+
+    stix_type_map: dict[str, EntityType] = {
+        "ipv4-addr": EntityType.IP,
+        "ipv6-addr": EntityType.IP,
+        "domain-name": EntityType.DOMAIN,
+        "url": EntityType.URL,
+        "vulnerability": EntityType.CVE,
+        "malware": EntityType.MALWARE,
+        "intrusion-set": EntityType.INTRUSION_SET,
+        "campaign": EntityType.CAMPAIGN,
+    }
+
+    for obj in objs:
+        if not isinstance(obj, dict):
+            continue
+        stype = str(obj.get("type", "")).lower()
+        sid = str(obj.get("id", ""))
+        etype: EntityType | None = None
+        val: str | None = None
+
+        if stype in stix_type_map:
+            etype = stix_type_map[stype]
+            raw_v = obj.get("value") or obj.get("name")
+            val = str(raw_v).strip() if raw_v else None
+        elif stype == "file":
+            hashes = obj.get("hashes") or {}
+            if isinstance(hashes, dict) and hashes.get("SHA-256"):
+                etype = EntityType.SHA256
+                val = str(hashes["SHA-256"]).strip().lower()
+        elif stype == "autonomous-system" and obj.get("number"):
+            etype = EntityType.ASN
+            val = f"AS{obj['number']}"
+        elif stype == "attack-pattern":
+            etype = EntityType.ATTACK_PATTERN
+            ext_refs = obj.get("external_references") or []
+            tid = None
+            for er in ext_refs:
+                if isinstance(er, dict) and er.get("external_id"):
+                    tid = str(er["external_id"]).strip()
+                    break
+            val = tid or (str(obj.get("name", "")).strip() or None)
+
+        if etype and val:
+            verdict = hygiene.evaluate(etype, val)
+            ent = store.upsert_entity(
+                entity_type=etype,
+                value=val,
+                tlp_level=inv.tlp_level,
+                pivot_quality_score=verdict.pivot_quality_score,
+                hygiene_status=verdict.action,
+                hygiene_reason=verdict.reason,
+                attributes={"source": "stix21_import", "stix_id": sid, "corroborated": True},
+            )
+            store.anchor_entity(inv.id, fact_node.id, ent.id, hop_depth=0)
+            if sid:
+                stix_id_to_entity[sid] = ent
+            entities_imported += 1
+
+    for obj in objs:
+        if not isinstance(obj, dict) or str(obj.get("type", "")).lower() != "relationship":
+            continue
+        src = stix_id_to_entity.get(str(obj.get("source_ref", "")))
+        tgt = stix_id_to_entity.get(str(obj.get("target_ref", "")))
+        if not src or not tgt:
+            continue
+        raw_rel = str(obj.get("relationship_type", "associated-with")).lower().replace("-", "_")
+        rtype = RelationshipType.ASSOCIATED_WITH
+        for cand in RelationshipType:
+            if cand.value == raw_rel:
+                rtype = cand
+                break
+        store.add_relationship(
+            source_entity_id=src.id,
+            target_entity_id=tgt.id,
+            rel_type=rtype,
+            evidence_receipt_id=receipt.id,
+            confidence=int(obj.get("confidence", 75) or 75),
+            admiralty_grade="B2",
+            campaign_note=str(obj.get("description", ""))[:200] or None,
+            attributes={"via": "stix21_import"},
+        )
+        rels_imported += 1
+
+    store.append_audit(
+        event_type="stix21_imported",
+        actor="worker:stix21_import",
+        payload={"source_label": source_label, "entities": entities_imported, "relationships": rels_imported},
+        investigation_id=inv.id,
+    )
+    return {"entities_imported": entities_imported, "relationships_imported": rels_imported}
+
+
 def _entity_to_stix_object(ent: EntityRecord, marking_id: str) -> Any | None:
     if ent.entity_type == EntityType.IP:
         return stix2.IPv4Address(value=ent.canonical_value, object_marking_refs=[marking_id])
@@ -275,6 +414,17 @@ def _entity_to_stix_object(ent: EntityRecord, marking_id: str) -> Any | None:
         return stix2.Infrastructure(
             name=f"{ent.entity_type.value}:{ent.canonical_value[:18]}...",
             infrastructure_types=["exfiltration"],
+            object_marking_refs=[marking_id],
+        )
+    if ent.entity_type == EntityType.MALWARE:
+        return stix2.Malware(
+            name=ent.canonical_value,
+            is_family=True,
+            object_marking_refs=[marking_id],
+        )
+    if ent.entity_type == EntityType.INTRUSION_SET:
+        return stix2.IntrusionSet(
+            name=ent.canonical_value,
             object_marking_refs=[marking_id],
         )
     return None

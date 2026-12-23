@@ -190,7 +190,8 @@ ISP_VPS_PTR_PATTERNS = (
 class PivotHygieneEngine:
     """Code-enforced pre-pivot hygiene gate with MISP warninglist support."""
 
-    def __init__(self) -> None:
+    def __init__(self, allow_internal_assets: bool = False) -> None:
+        self.allow_internal_assets = allow_internal_assets
         self._cdn_networks: list[tuple[str, ipaddress.IPv4Network | ipaddress.IPv6Network]] = []
         self._sinkhole_networks: list[tuple[str, ipaddress.IPv4Network | ipaddress.IPv6Network]] = []
         self._warninglist_values: dict[str, set[str]] = {}
@@ -304,6 +305,18 @@ class PivotHygieneEngine:
                 reason="Link-local / cloud metadata IP blocked to prevent SSRF & internal leakage.",
                 matched_rule="rfc3927_metadata_guard",
             )
+        if ip_obj.is_private and not ip_obj.is_loopback and not ip_obj.is_multicast and not ip_obj.is_reserved:
+            if self.allow_internal_assets:
+                return PivotHygieneVerdict(
+                    action=HygieneAction.ALLOW,
+                    pivot_quality_score=70,
+                    category="internal_rfc1918_asset",
+                    reason=(
+                        f"Internal corporate RFC1918 asset '{ip_str}' permitted in local incident graph "
+                        "(strictly blocked from all external OSINT connectors; internal MCP/SIEM only)."
+                    ),
+                    matched_rule="internal_asset_no_external_osint",
+                )
         if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_multicast or ip_obj.is_reserved:
             return PivotHygieneVerdict(
                 action=HygieneAction.BLOCK,

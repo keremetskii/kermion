@@ -220,6 +220,145 @@ class KermionEngine:
         )
         return count
 
+    def ingest_file(
+        self,
+        investigation_id: str,
+        file_path: str | Any,
+    ) -> dict[str, int]:
+        """Ingest PDF, DOCX, HTML (w/ ClickFix/HTML Smuggling), Sandbox JSON (CAPE/Triage), or text safely."""
+        from pathlib import Path
+
+        from .connectors.doc_ingest import DocumentAndSandboxIngestor
+        from .models import EvidenceReceipt
+
+        inv = self.store.get_investigation(investigation_id)
+        if not inv:
+            raise ValueError(f"Investigation {investigation_id} not found.")
+
+        p = Path(file_path)
+        ingestor = DocumentAndSandboxIngestor(policy=self.policy)
+        result = ingestor.ingest_file(p)
+
+        receipt = EvidenceReceipt.mint(
+            investigation_id=inv.id,
+            source_name=result.source_name,
+            source_reliability=lookup_source_reliability(result.source_name),
+            query_ref=result.query_ref,
+            raw_payload=result.raw_payload,
+            tlp_level=inv.tlp_level,
+            tainted_untrusted=result.tainted_untrusted,
+            prompt_injection_hit=result.prompt_injection_hit,
+        )
+        self.store.save_receipt(receipt)
+
+        fact_node = self.store.add_exploration_node(
+            investigation_id=inv.id,
+            node_type=ExplorationNodeType.FACT,
+            title=f"Document/Sandbox Ingestion: {p.name}",
+            status=NodeStatus.COMPLETED,
+            hop_depth=0,
+            content={"facts": result.facts, "prompt_injection_hit": result.prompt_injection_hit},
+            admiralty_grade=f"{receipt.source_reliability}3",
+            evidence_receipt_id=receipt.id,
+        )
+
+        ent_cache: dict[tuple[EntityType, str], EntityRecord] = {}
+        ent_count = 0
+        for etype, val, attrs in result.entities:
+            verdict = self.hygiene.evaluate(etype, val, attrs)
+            ent = self.store.upsert_entity(
+                entity_type=etype,
+                value=val,
+                tlp_level=inv.tlp_level,
+                pivot_quality_score=verdict.pivot_quality_score,
+                hygiene_status=verdict.action,
+                hygiene_reason=verdict.reason,
+                attributes=attrs,
+            )
+            self.store.anchor_entity(inv.id, fact_node.id, ent.id, hop_depth=0)
+            ent_cache[(etype, normalize_entity_value(etype, val))] = ent
+            ent_count += 1
+
+        rel_count = 0
+        for s_et, s_val, rtype, t_et, t_val, r_attrs in result.relationships:
+            s_ent = ent_cache.get((s_et, normalize_entity_value(s_et, s_val)))
+            t_ent = ent_cache.get((t_et, normalize_entity_value(t_et, t_val)))
+            if s_ent and t_ent:
+                self.store.add_relationship(
+                    source_entity_id=s_ent.id,
+                    target_entity_id=t_ent.id,
+                    rel_type=rtype,
+                    evidence_receipt_id=receipt.id,
+                    admiralty_grade=f"{receipt.source_reliability}3",
+                    attributes=r_attrs,
+                )
+                rel_count += 1
+
+        self.store.append_audit(
+            event_type="local_file_ingested",
+            actor=f"worker:{result.source_name}",
+            payload={
+                "filename": p.name,
+                "receipt_sha256": receipt.content_sha256,
+                "entities_extracted": ent_count,
+                "relationships_extracted": rel_count,
+                "prompt_injection_hit": result.prompt_injection_hit,
+            },
+            investigation_id=inv.id,
+        )
+        return {"entities_extracted": ent_count, "relationships_extracted": rel_count}
+
+    def ingest_seeds(
+        self,
+        investigation_id: str,
+        seeds: list[tuple[EntityType, str]],
+        source_label: str = "batch_seed_list",
+    ) -> int:
+        """Anchor a batch of multi-seed indicators cleanly at hop 0 with a single SHA-256 receipt."""
+        from .models import EvidenceReceipt
+
+        inv = self.store.get_investigation(investigation_id)
+        if not inv:
+            raise ValueError(f"Investigation {investigation_id} not found.")
+
+        receipt = EvidenceReceipt.mint(
+            investigation_id=inv.id,
+            source_name="local_report_ingest",
+            source_reliability="B",
+            query_ref=f"local://{source_label}",
+            raw_payload={"source_label": source_label, "seeds": [(et.value, v) for et, v in seeds]},
+            tlp_level=inv.tlp_level,
+            tainted_untrusted=False,
+        )
+        self.store.save_receipt(receipt)
+
+        fact_node = self.store.add_exploration_node(
+            investigation_id=inv.id,
+            node_type=ExplorationNodeType.FACT,
+            title=f"Batch Seed Ingestion: {source_label}",
+            status=NodeStatus.COMPLETED,
+            hop_depth=0,
+            content={"facts": [f"Ingested {len(seeds)} batch seed indicator(s) from '{source_label}'."]},
+            admiralty_grade="B2",
+            evidence_receipt_id=receipt.id,
+        )
+
+        added = 0
+        for etype, val in seeds:
+            verdict = self.hygiene.evaluate(etype, val)
+            ent = self.store.upsert_entity(
+                entity_type=etype,
+                value=val,
+                tlp_level=inv.tlp_level,
+                pivot_quality_score=verdict.pivot_quality_score,
+                hygiene_status=verdict.action,
+                hygiene_reason=verdict.reason,
+                attributes={"source": source_label, "batch_seed": True},
+            )
+            self.store.anchor_entity(inv.id, fact_node.id, ent.id, hop_depth=0)
+            added += 1
+        return added
+
     # ------------------------------------------------------------------
     # Event-Driven Planner-Worker Loop (Active-SLAM + Pivot Hygiene Gate)
     # ------------------------------------------------------------------
@@ -294,10 +433,14 @@ class KermionEngine:
                     # Do NOT pivot raw IPs/domains blocked or flagged as CDN/shared-hosting traps!
                     continue
 
-                # Collect unexplored supported connectors for this clean frontier entity
+                # Collect unexplored supported connectors for this clean frontier entity.
+                # INTERNAL_ASSET Firewall: RFC1918 private IPs may ONLY query internal (non-external) connectors!
+                is_internal_asset = verdict.category == "internal_rfc1918_asset"
                 candidate_names = [
                     name for name, c in self.connectors.items()
-                    if c.supports(entity.entity_type) and name not in explored_connectors
+                    if c.supports(entity.entity_type)
+                    and name not in explored_connectors
+                    and (not is_internal_asset or not c.is_external)
                 ]
                 if candidate_names:
                     actionable.append((entity, hop_depth, candidate_names))

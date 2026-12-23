@@ -64,6 +64,105 @@ MCP_TOOL_POISONING_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("unicode_tag_smuggling", re.compile(r"[\U000e0000-\U000e007f]{2,}")),
 ]
 
+def build_args_from_template(
+    arg_template: dict[str, Any] | None,
+    entity_type: EntityType,
+    value: str,
+) -> dict[str, Any]:
+    """Render declarative MCP `arg_template` substituting {value}/{indicator}/{type}/{entity_type}."""
+    if not arg_template:
+        return {"query": value, "type": entity_type.value}
+
+    subs = {
+        "{value}": value,
+        "{indicator}": value,
+        "{entity_value}": value,
+        "{type}": entity_type.value,
+        "{entity_type}": entity_type.value,
+    }
+
+    def _render(node: Any) -> Any:
+        if isinstance(node, str):
+            out = node
+            for k, v in subs.items():
+                out = out.replace(k, v)
+            return out
+        if isinstance(node, list):
+            return [_render(x) for x in node]
+        if isinstance(node, dict):
+            return {str(k): _render(v) for k, v in node.items()}
+        return node
+
+    return _render(arg_template)
+
+
+def _resolve_jsonpath_values(obj: Any, path: str) -> list[Any]:
+    """Lightweight, zero-dependency JSONPath/dotted-path extractor (`$.a.b[].c` or `a.b.c`)."""
+    cleaned = path.strip()
+    if cleaned.startswith("$."):
+        cleaned = cleaned[2:]
+    elif cleaned.startswith("$"):
+        cleaned = cleaned[1:]
+    if not cleaned:
+        return [obj]
+
+    tokens = [t for t in cleaned.split(".") if t]
+    current: list[Any] = [obj]
+    for tok in tokens:
+        expand_list = tok.endswith("[]") or tok.endswith("[*]")
+        key = tok.replace("[]", "").replace("[*]", "")
+        next_items: list[Any] = []
+        for item in current:
+            if isinstance(item, list):
+                for sub in item:
+                    if isinstance(sub, dict) and key in sub:
+                        val = sub[key]
+                        if isinstance(val, list) and (expand_list or tok != key):
+                            next_items.extend(val)
+                        else:
+                            next_items.append(val)
+            elif isinstance(item, dict) and key in item:
+                val = item[key]
+                if isinstance(val, list):
+                    next_items.extend(val)
+                else:
+                    next_items.append(val)
+        current = next_items
+        if not current:
+            break
+
+    # Flatten 1 level of lists
+    flat: list[Any] = []
+    for x in current:
+        if isinstance(x, list):
+            flat.extend(x)
+        elif x is not None:
+            flat.append(x)
+    return flat
+
+
+def _parse_relationship_type(raw: str | None) -> RelationshipType:
+    if not raw:
+        return RelationshipType.ASSOCIATED_WITH
+    norm = raw.strip().lower().replace("-", "_")
+    for rt in RelationshipType:
+        if rt.value == norm:
+            return rt
+    return RelationshipType.ASSOCIATED_WITH
+
+
+def _parse_entity_type(raw: str | None) -> EntityType | None:
+    if not raw:
+        return None
+    norm = raw.strip().lower().replace("-", "_")
+    if norm in STIX_TYPE_TO_ENTITY:
+        return STIX_TYPE_TO_ENTITY[norm]
+    for et in EntityType:
+        if et.value == norm:
+            return et
+    return None
+
+
 STIX_TYPE_TO_ENTITY: dict[str, EntityType] = {
     "ipv4-addr": EntityType.IP,
     "ipv6-addr": EntityType.IP,
@@ -434,11 +533,17 @@ class MCPToolGateway:
         arguments: dict[str, Any],
         call_result: MCPToolCallResult,
         investigation_tlp: TLPLevel,
+        query_entity: tuple[EntityType, str] | None = None,
     ) -> tuple[ConnectorResult, EvidenceReceipt]:
-        """Turn any MCP CallToolResult into an immutable SHA-256 Receipt + Dual-Graph entities."""
+        """Turn any MCP CallToolResult into an immutable SHA-256 Receipt + Dual-Graph entities & relationships."""
         server = self.servers[server_id]
+        tool_pol = server.tools.get(tool.name)
         normalized_blocks: list[dict[str, Any]] = []
         texts: list[str] = []
+        parsed_json_blobs: list[Any] = []
+
+        if call_result.structured_content is not None:
+            parsed_json_blobs.append(call_result.structured_content)
 
         for idx, blk in enumerate(call_result.content):
             btype = str(blk.get("type", "text"))
@@ -446,6 +551,12 @@ class MCPToolGateway:
                 txt = str(blk.get("text", ""))
                 texts.append(txt)
                 normalized_blocks.append({"index": idx, "type": "text", "text": txt})
+                ts = txt.strip()
+                if (ts.startswith("{") and ts.endswith("}")) or (ts.startswith("[") and ts.endswith("]")):
+                    try:
+                        parsed_json_blobs.append(json.loads(ts))
+                    except Exception:
+                        pass
             elif btype in ("image", "audio", "blob"):
                 raw_b = base64.b64decode(blk.get("data", "")) if blk.get("data") else b""
                 normalized_blocks.append(
@@ -478,7 +589,9 @@ class MCPToolGateway:
         quarantine = self.policy.quarantine_untrusted_text(combined_text)
 
         entities: list[tuple[EntityType, str, dict[str, Any]]] = []
+        rels: list[tuple[EntityType, str, RelationshipType, EntityType, str, dict[str, Any]]] = []
         seen: set[tuple[EntityType, str]] = set()
+        seen_rels: set[tuple[EntityType, str, RelationshipType, EntityType, str]] = set()
 
         def add_entity(et: EntityType, val: str, attrs: dict[str, Any]) -> None:
             norm = normalize_entity_value(et, val)
@@ -490,6 +603,66 @@ class MCPToolGateway:
                 if TLP_RANK[effective_item_tlp] >= TLP_RANK[TLPLevel.AMBER] or server.network_zone == "internal":
                     self.sensitive_index.register(norm, max(effective_item_tlp, investigation_tlp, key=lambda t: TLP_RANK[t]))
 
+        def add_rel(
+            src_et: EntityType,
+            src_val: str,
+            rtype: RelationshipType,
+            tgt_et: EntityType,
+            tgt_val: str,
+            meta: dict[str, Any],
+        ) -> None:
+            s_norm = normalize_entity_value(src_et, src_val)
+            t_norm = normalize_entity_value(tgt_et, tgt_val)
+            if (src_et, s_norm) == (tgt_et, t_norm):
+                return
+            key = (src_et, s_norm, rtype, tgt_et, t_norm)
+            if key not in seen_rels:
+                seen_rels.add(key)
+                rels.append((src_et, s_norm, rtype, tgt_et, t_norm, meta))
+
+        # Tier 0: Declarative JSONPath extractors from `mcp_servers.json` tool policy (entities + typed edges!)
+        if tool_pol and tool_pol.extract_fields and parsed_json_blobs:
+            for spec in tool_pol.extract_fields:
+                if isinstance(spec, str):
+                    path_str, et_raw, rel_raw, direction = spec, None, "associated_with", "out"
+                elif isinstance(spec, dict):
+                    path_str = str(spec.get("path") or spec.get("jsonpath") or "").strip()
+                    et_raw = spec.get("entity_type") or spec.get("type")
+                    rel_raw = spec.get("relationship") or spec.get("rel_type") or "associated_with"
+                    direction = str(spec.get("direction", "out")).lower()
+                else:
+                    continue
+                if not path_str:
+                    continue
+                et_parsed = _parse_entity_type(str(et_raw)) if et_raw else None
+                rtype = _parse_relationship_type(str(rel_raw))
+                for blob in parsed_json_blobs:
+                    for raw_val in _resolve_jsonpath_values(blob, path_str):
+                        if not isinstance(raw_val, (str, int, float)):
+                            continue
+                        sval = str(raw_val).strip()
+                        if not sval:
+                            continue
+                        target_et = et_parsed
+                        if target_et is None:
+                            inferred = self._text_ingestor.parse_text(sval, source_label=f"mcp:{server.id}:{tool.name}")
+                            if inferred.entities:
+                                target_et = inferred.entities[0][0]
+                                sval = inferred.entities[0][1]
+                        if target_et is None:
+                            continue
+                        add_entity(
+                            target_et,
+                            sval,
+                            {"mcp_server": server.id, "mcp_tool": tool.name, "extractor_path": path_str, "corroborated": True},
+                        )
+                        if query_entity is not None:
+                            q_et, q_val = query_entity
+                            if direction == "in":
+                                add_rel(target_et, sval, rtype, q_et, q_val, {"via": f"mcp:{server.id}:{tool.name}", "path": path_str})
+                            else:
+                                add_rel(q_et, q_val, rtype, target_et, sval, {"via": f"mcp:{server.id}:{tool.name}", "path": path_str})
+
         # Tier 1 & Tier 2: Deterministic STIX / Structured JSON extraction
         if isinstance(call_result.structured_content, dict):
             self._extract_structured_json(call_result.structured_content, server.id, tool.name, add_entity)
@@ -498,6 +671,15 @@ class MCPToolGateway:
         parsed_text = self._text_ingestor.parse_text(combined_text, source_label=f"mcp:{server.id}:{tool.name}")
         for et, val, attrs in parsed_text.entities:
             add_entity(et, val, attrs)
+
+        # Automatically link newly discovered entities to query_entity so MCP returns real graph edges
+        if query_entity is not None:
+            q_et, q_val = query_entity
+            q_norm = normalize_entity_value(q_et, q_val)
+            already_linked = {(r[3], r[4]) for r in rels} | {(r[0], r[1]) for r in rels}
+            for et, norm, _ in entities:
+                if (et, norm) != (q_et, q_norm) and (et, norm) not in already_linked:
+                    add_rel(q_et, q_norm, RelationshipType.ASSOCIATED_WITH, et, norm, {"via": f"mcp:{server.id}:{tool.name}"})
 
         env_sha = canonical_json_sha256(envelope)
         receipt = EvidenceReceipt.mint(
@@ -513,7 +695,7 @@ class MCPToolGateway:
         )
 
         facts = [
-            f"MCP '{server.id}:{tool.name}' returned {len(entities)} entity(ies) (manifest={tool.manifest_sha256()[:10]})."
+            f"MCP '{server.id}:{tool.name}' returned {len(entities)} entity(ies) and {len(rels)} relationship(s) (manifest={tool.manifest_sha256()[:10]})."
         ]
         if quarantine.prompt_injection_detected:
             facts.append(
@@ -526,7 +708,7 @@ class MCPToolGateway:
             query_ref=receipt.query_ref,
             raw_payload=envelope,
             entities=entities,
-            relationships=[],
+            relationships=rels,
             facts=facts,
             root_origin_id=receipt.root_origin_id,
             tainted_untrusted=receipt.tainted_untrusted,
@@ -581,7 +763,14 @@ class MCPConnectorAdapter(BaseConnector):
         self.is_external = server.is_external
         self.is_active = not server.passive_only
         self.min_interval_seconds = 1.0 / max(server.rate_limit_rps, 0.1)
-        self._arg_builder = arg_builder or (lambda et, val: {"query": val, "type": et.value})
+        tool_pol = server.tools.get(tool.name)
+        if arg_builder is not None:
+            self._arg_builder = arg_builder
+        elif tool_pol and tool_pol.arg_template:
+            tpl = dict(tool_pol.arg_template)
+            self._arg_builder = lambda et, val, _tpl=tpl: build_args_from_template(_tpl, et, val)
+        else:
+            self._arg_builder = lambda et, val: {"query": val, "type": et.value}
 
     def execute_guarded(
         self,
@@ -614,6 +803,7 @@ class MCPConnectorAdapter(BaseConnector):
             arguments=args,
             call_result=raw_res,
             investigation_tlp=tlp,
+            query_entity=(entity_type, value),
         )
         return conn_res, receipt, "ok"
 

@@ -401,6 +401,13 @@ class LiveMCPManager:
             def _make_invoker(c: StdioMCPClient | StreamableHTTPMCPClient):
                 return lambda _sid, tname, args: c.call_tool(tname, args)
 
+            arg_builder = None
+            if tool_pol and tool_pol.arg_template:
+                from .mcp_registry import build_args_from_template
+
+                tpl = dict(tool_pol.arg_template)
+                arg_builder = lambda et, val, _tpl=tpl: build_args_from_template(_tpl, et, val)
+
             adapters.append(
                 MCPConnectorAdapter(
                     gateway=self.gateway,
@@ -408,6 +415,7 @@ class LiveMCPManager:
                     tool=tool,
                     invoker=_make_invoker(client),
                     supported_types=supported,
+                    arg_builder=arg_builder,
                 )
             )
         return adapters, warnings

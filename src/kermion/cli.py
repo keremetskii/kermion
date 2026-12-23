@@ -26,6 +26,7 @@ from .exporters import (
     export_detection_scaffolds,
     export_markdown_dossier,
     export_stix21_bundle,
+    import_stix21_bundle,
 )
 from .frameworks import (
     BUILTIN_FRAMEWORKS,
@@ -122,7 +123,11 @@ def hygiene(indicator: str, cohosted: int) -> None:
 @click.option("--max-hops", default=2, type=int)
 @click.option("--max-intents", default=15, type=int)
 @click.option("--llm", "llm_model", default=None, help="Optional live LLM model (e.g. gemini/gemini-2.5-flash, openrouter/anthropic/claude-3.5-sonnet, ollama/qwen2.5:14b).")
-@click.option("--report-file", type=click.Path(exists=True), default=None, help="Optional local threat report/config file to ingest before live pivoting.")
+@click.option("--report-file", type=click.Path(exists=True), default=None, help="Optional local threat report/PDF/DOCX/HTML/sandbox JSON file to ingest before live pivoting.")
+@click.option("--seeds-file", type=click.Path(exists=True), default=None, help="Optional newline/CSV/JSON file with batch multi-seed IOCs.")
+@click.option("--stix-file", type=click.Path(exists=True), default=None, help="Optional STIX 2.1 JSON bundle to import before pivoting.")
+@click.option("--mcp-config", type=click.Path(exists=True), default=None, help="Optional mcp_servers.json to connect vetted internal/external MCP tools.")
+@click.option("--allow-internal-assets", is_flag=True, default=False, help="Keep corporate RFC1918 IPs in graph (internal MCP only; NEVER sent to external OSINT).")
 @click.option("--style", default="campaign_attribution", help="Report archetype for anti-slop Markdown report.")
 @click.option("--ml-guard/--regex-guard", default=True, help="Use Cascaded ML Prompt-Injection Classifier (default: enabled).")
 @click.option("--db", default=str(DEFAULT_DB), help="SQLite DB path.")
@@ -136,13 +141,23 @@ def investigate(
     max_intents: int,
     llm_model: str | None,
     report_file: str | None,
+    seeds_file: str | None,
+    stix_file: str | None,
+    mcp_config: str | None,
+    allow_internal_assets: bool,
     style: str,
     ml_guard: bool,
     db: str,
     out_dir: str,
 ) -> None:
-    """Run a passive autonomous Dual-Graph CTI investigation (auto-enables all configured API connectors & optional live LLM)."""
+    """Run a passive autonomous Dual-Graph CTI investigation (supports PDF/DOCX/HTML/CAPE, multi-seed, STIX 2.1 & live MCP)."""
+    import json as _json
+
+    from .mcp_registry import MCPToolGateway, MCPToolPinStore
+    from .mcp_transport import LiveMCPManager
+
     store = DualGraphStore(db)
+    mcp_mgr: LiveMCPManager | None = None
     try:
         router: LLMRouter | None = None
         planner: AutonomousLLMPlanner | None = None
@@ -155,8 +170,27 @@ def investigate(
             planner = AutonomousLLMPlanner(router=router)
 
         policy = SecurityPolicyEngine(use_ml_cascade=ml_guard, stage2_router=router)
+        hygiene_eng = PivotHygieneEngine(allow_internal_assets=allow_internal_assets)
         connectors = build_all_configured_connectors()
-        engine = KermionEngine(store=store, connectors=connectors, policy=policy, llm_planner=planner)
+
+        if mcp_config:
+            reg = load_mcp_registry(mcp_config)
+            gw = MCPToolGateway(servers=reg, pin_store=MCPToolPinStore(), policy=policy)
+            mcp_mgr = LiveMCPManager(gateway=gw)
+            for srv_id in reg:
+                adapters, warns = mcp_mgr.build_vetted_adapters(srv_id, auto_pin_tofu=False)
+                connectors.extend(adapters)
+                for w in warns:
+                    click.echo(f"[MCP WARN] {w}")
+            click.echo(f"Attached {len(reg)} MCP server(s) from '{mcp_config}'.")
+
+        engine = KermionEngine(
+            store=store,
+            connectors=connectors,
+            hygiene=hygiene_eng,
+            policy=policy,
+            llm_planner=planner,
+        )
         seed_type = detect_seed_type(seed)
         inv = engine.start_investigation(
             title=title or f"Investigation {seed}",
@@ -169,9 +203,35 @@ def investigate(
             max_intents=max_intents,
         )
         if report_file:
-            raw_txt = Path(report_file).read_text(encoding="utf-8", errors="ignore")
-            ing_cnt = engine.ingest_local_text(inv.id, raw_txt, source_label=Path(report_file).name)
-            click.echo(f"Ingested {ing_cnt} observables from local file '{Path(report_file).name}'.")
+            ing_stats = engine.ingest_file(inv.id, report_file)
+            click.echo(
+                f"Ingested {ing_stats['entities_extracted']} observable(s) & "
+                f"{ing_stats['relationships_extracted']} link(s) from '{Path(report_file).name}'."
+            )
+        if seeds_file:
+            raw_s = Path(seeds_file).read_text(encoding="utf-8", errors="ignore").strip()
+            vals: list[str] = []
+            if raw_s.startswith("["):
+                vals = [str(x).strip() for x in _json.loads(raw_s) if str(x).strip()]
+            else:
+                for ln in raw_s.splitlines():
+                    tok = ln.split(",")[0].strip()
+                    if tok and not tok.startswith("#") and tok.lower() not in ("ioc", "indicator", "value"):
+                        vals.append(tok)
+            parsed_seeds = [(detect_seed_type(v), v) for v in vals]
+            cnt_s = engine.ingest_seeds(inv.id, parsed_seeds, source_label=Path(seeds_file).name)
+            click.echo(f"Ingested {cnt_s} batch seed(s) from '{Path(seeds_file).name}'.")
+        if stix_file:
+            stix_stats = import_stix21_bundle(
+                store,
+                inv.id,
+                Path(stix_file).read_text(encoding="utf-8"),
+                source_label=Path(stix_file).name,
+            )
+            click.echo(
+                f"Imported STIX 2.1 bundle '{Path(stix_file).name}': "
+                f"{stix_stats['entities_imported']} entities, {stix_stats['relationships_imported']} relationships."
+            )
 
         summary = engine.run_autonomous_loop(inv.id)
         out_path = Path(out_dir) / inv.id[:8]
@@ -218,6 +278,8 @@ def investigate(
             )
         click.echo(f"Exports written to: {out_path.resolve()}")
     finally:
+        if mcp_mgr is not None:
+            mcp_mgr.close_all()
         store.close()
 
 
@@ -228,8 +290,7 @@ def investigate(
 @click.option("--db", default=str(DEFAULT_DB))
 @click.option("--out-dir", default="kermion_exports")
 def ingest(report_file: str, title: str, tlp: str, db: str, out_dir: str) -> None:
-    """Ingest a local report/stealer-config file safely offline (supports TLP:RED)."""
-    raw_text = Path(report_file).read_text(encoding="utf-8")
+    """Ingest a local PDF/DOCX/HTML/sandbox JSON/STIX 2.1/text report safely offline (supports TLP:RED)."""
     store = DualGraphStore(db)
     try:
         engine = KermionEngine(store=store)
@@ -241,7 +302,18 @@ def ingest(report_file: str, title: str, tlp: str, db: str, out_dir: str) -> Non
             tlp_level=TLPLevel(tlp),
             pap_mode=PAPMode.PASSIVE_ONLY,
         )
-        count = engine.ingest_local_text(inv.id, raw_text, source_label=Path(report_file).name)
+        p = Path(report_file)
+        if p.suffix.lower() == ".json":
+            import json as _json
+
+            raw_obj = _json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw_obj, dict) and raw_obj.get("type") == "bundle" and isinstance(raw_obj.get("objects"), list):
+                stix_res = import_stix21_bundle(store, inv.id, raw_obj, source_label=p.name)
+                count = stix_res["entities_imported"]
+            else:
+                count = engine.ingest_file(inv.id, p)["entities_extracted"]
+        else:
+            count = engine.ingest_file(inv.id, p)["entities_extracted"]
         overlaps = store.find_silent_overlaps(inv.id)
         out_path = Path(out_dir) / inv.id[:8]
         out_path.mkdir(parents=True, exist_ok=True)
@@ -581,7 +653,7 @@ def trace_scan_cmd(trace_file: str, out: str | None, db: str | None) -> None:
 @main.command("eval")
 @click.option(
     "--track",
-    type=click.Choice(["all", "prompt_injection", "ioc_extraction", "pivot_hygiene"]),
+    type=click.Choice(["all", "prompt_injection", "ioc_extraction", "pivot_hygiene", "external_noisy"]),
     default="all",
     help="Evaluation track to execute.",
 )
@@ -591,10 +663,45 @@ def trace_scan_cmd(trace_file: str, out: str | None, db: str | None) -> None:
     default="ml_cascade",
     help="Detector profile to evaluate (or side-by-side compare).",
 )
+@click.option("--stage2-llm", default=None, help="Optional live LLM model for Stage-2 gray-zone verification on external_noisy track.")
 @click.option("--format", "fmt", type=click.Choice(["markdown", "json"]), default="markdown")
 @click.option("--out", default=None, help="Optional output file path for scorecard.")
-def eval_cmd(track: str, profile: str, fmt: str, out: str | None) -> None:
-    """Run quantitative evaluation harness (adversarial prompt injection, IOC extraction, pivot hygiene)."""
+def eval_cmd(track: str, profile: str, stage2_llm: str | None, fmt: str, out: str | None) -> None:
+    """Run quantitative evaluation harness (curated 76-case suite OR 120-case external noisy ML benchmark)."""
+    if track == "external_noisy":
+        import json as _json
+
+        from .evals import evaluate_external_noisy_profile, render_external_noisy_scorecard
+
+        profiles_out = []
+        if profile in ("baseline_regex", "compare"):
+            profiles_out.append(evaluate_external_noisy_profile("baseline_v0_regex", SecurityPolicyEngine(use_ml_cascade=False)))
+        if profile in ("ml_cascade", "compare"):
+            profiles_out.append(evaluate_external_noisy_profile("stage1_ml_offline", SecurityPolicyEngine(use_ml_cascade=True)))
+        if stage2_llm:
+            cfg = LLMRouterConfig.from_env()
+            cfg.fast_model = stage2_llm
+            cfg.planner_model = stage2_llm
+            router = LLMRouter(config=cfg)
+            profiles_out.append(
+                evaluate_external_noisy_profile(
+                    f"cascade_2stage ({stage2_llm})",
+                    SecurityPolicyEngine(use_ml_cascade=True, stage2_router=router),
+                )
+            )
+        if fmt == "json":
+            rendered = _json.dumps([p.__dict__ for p in profiles_out], indent=2, ensure_ascii=False)
+        else:
+            rendered = render_external_noisy_scorecard(profiles_out)
+        if out:
+            out_path = Path(out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered, encoding="utf-8")
+            click.echo(f"Wrote external noisy benchmark scorecard -> {out_path.resolve()}")
+        else:
+            click.echo(rendered)
+        return
+
     tracks = None if track == "all" else [track]
 
     def _run_baseline():
@@ -758,6 +865,31 @@ def compile_mitigations_cmd(
     written = compiler.write_bundle(bundle, out_dir)
     click.echo(bundle.markdown_report)
     click.echo(f"Written {len(written)} mitigation artifacts to: {Path(out_dir).resolve()}")
+
+
+@main.command("mcp-pin")
+@click.argument("config_path", type=click.Path(exists=True))
+@click.option("--lockfile", default=".kermion/mcp.lock.json", help="Path to MCP SHA-256 lockfile.")
+def mcp_pin_cmd(config_path: str, lockfile: str) -> None:
+    """Connect to configured MCP servers, scan tools for poisoning, and TOFU-pin verified manifests to lockfile."""
+    from .mcp_registry import MCPToolGateway, MCPToolPinStore
+    from .mcp_transport import LiveMCPManager
+
+    reg = load_mcp_registry(config_path)
+    pin_store = MCPToolPinStore(lockfile)
+    gw = MCPToolGateway(servers=reg, pin_store=pin_store)
+    mgr = LiveMCPManager(gateway=gw)
+    pinned_total = 0
+    try:
+        for srv_id in reg:
+            adapters, warns = mgr.build_vetted_adapters(srv_id, auto_pin_tofu=True)
+            pinned_total += len(adapters)
+            click.echo(f"[OK] {srv_id}: pinned {len(adapters)} vetted tool(s)")
+            for w in warns:
+                click.echo(f"  [WARN] {w}")
+    finally:
+        mgr.close_all()
+    click.echo(f"Pinned {pinned_total} tool manifest(s) -> {Path(lockfile).resolve()}")
 
 
 if __name__ == "__main__":

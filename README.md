@@ -109,11 +109,12 @@ flowchart LR
 | Check if an IP/domain is a CDN or sinkhole trap | `kermion hygiene 104.21.45.12` |
 | Resolve threat actor aliases across vendors | `kermion alias "Midnight Blizzard"` |
 | Prioritize a vulnerability (CISA SSVC) | `kermion ssvc CVE-2024-21887 --kev --impact total --mission essential` |
-| Scan a downloaded GitHub PoC for hidden malware | `kermion poc-scan ./suspicious-poc` |
+| Scan a downloaded GitHub PoC for hidden malware (Python AST + binary headers) | `kermion poc-scan ./suspicious-poc` |
+| Pin external/internal MCP server tool manifests (SHA-256 TOFU) | `kermion mcp-pin configs/mcp_servers.example.json` |
 | Audit an AI Agent / MCP execution trace | `kermion trace-scan configs/sample_agent_trace.json` |
 | Compile closed-loop ML/Sigma/MCP mitigations w/ regression diff | `kermion compile-mitigations --incident my_case --attack-file attacks.txt` |
 | Learn your team's report template from `.md`/`.docx` reports | `kermion extract-style sample.docx --profile-id my_team --name "My Team" --out style.json` |
-| Run the built-in security & ML accuracy benchmarks | `kermion eval --profile compare` |
+| Run curated 76-case evals or 120-case external noisy ML benchmark | `kermion eval --profile compare` / `kermion eval --track external_noisy --profile compare` |
 
 ---
 
@@ -179,7 +180,8 @@ flowchart TD
 * **Pivot Hygiene, Hunting Leads & Origin Unwrap (`hygiene.py`, `origin_unwrap.py`):** Blocks or reroutes CDN/cloud edges, RFC1918/metadata SSRF (`169.254.169.254`), sinkholes, domain parking, auto-generated ISP/VPS reverse-DNS PTRs, commercial multi-tenant VPS `/24` expansion traps (Hetzner, AWS, GCP, Azure, OVH, DigitalOcean), shared hosting density traps, bulk CAs, `misp-warninglists`, and high-cardinality Shodan artifacts (`>250` global hosts). Speculative `/24` / pulse co-occurrence discoveries are strictly segregated as **Unverified Hunting Leads** until corroborated. Includes 5-signal Origin IP Unwrap behind CDNs and pure-Python `mmh3` favicon hashing.
 * **Analytical Rigor (`admiralty.py`, `ach.py`, `sats.py`, `frameworks/`):** Deterministic NATO 6×6 Admiralty grading with anti-circular-reporting (`root_origin_id` deduplication), Heuer's Analysis of Competing Hypotheses (ACH) with automated Linchpin flip-testing and **ICD 203 ACH Tie-Breaker Confidence Caps** (forbids `High Confidence` / exclusive attribution when a Devil's Advocate hypothesis is not falsified), Extended SATs, Diamond Model, MITRE ATT&CK, and custom org framework import.
 * **Zero-Slop Micro-Slot Reporting & AppSec Hardening (`reporting/`, `web/`):** 6 built-in CTI report archetypes + custom style extractor + self-contained air-gapped HTML dossiers (strict CSP, pure DOM rendering with zero `innerHTML` XSS sinks). Tables, Confirmed IOCs vs. Hunting Leads, timelines, and Sigma/YARA rules are rendered deterministically with real per-entity `[F#]` lineage; prose slots pass through a 5-tier anti-slop & ICD 203 linter. `TLP:RED` / `TLP:AMBER+STRICT` enforce strict loopback validation (`127.0.0.1` / `localhost` / `::1`) on local LLM endpoints.
-* **MCP Governance (`mcp_registry.py`, `mcp_transport.py`, `mcp_server.py`):** Live `stdio` and Streamable HTTP MCP with SHA-256 manifest pinning (`.kermion/mcp.lock.json`) and Bell–LaPadula cross-server exfiltration blocking.
+* **MCP Governance (`mcp_registry.py`, `mcp_transport.py`, `mcp_server.py`):** Live `stdio` (non-blocking timeout queue) and Streamable HTTP MCP with SHA-256 manifest pinning (`kermion mcp-pin`, `.kermion/mcp.lock.json`), Bell–LaPadula cross-server exfiltration blocking, declarative `arg_template` rendering, and JSONPath-to-Dual-Graph typed relationship extractors (`--mcp-config`).
+* **Daily Analyst Ergonomics (`cli.py`, `doc_ingest.py`, `exporters.py`, `poc_vetter.py`):** Native ingestion of PDF, DOCX, HTML (with ClickFix & HTML Smuggling detection), CAPEv2/Triage sandbox JSON, multi-seed batch lists (`--seeds-file`), STIX 2.1 round-trip import/export (`--stix-file`), corporate `INTERNAL_ASSET` RFC1918 graph mode (internal MCP only; strictly blocked from external OSINT), and real Python **AST static analysis** in `kermion poc-scan`.
 
 </details>
 
@@ -244,13 +246,20 @@ flowchart LR
     S2 -->|"Attack"| Quar
 ```
 
-Every commit is verified in GitHub Actions against `56` automated tests (including XSS/CSP, loopback TLP:RED, non-blocking MCP timeout, ACH tie-breaker, Python 3.11 AST syntax, and zero-feature-leakage regression gates) and a `76`-case offline evaluation harness (`src/kermion/evals/` — full comparison in [evals/v1_ml_cascade_comparison.md](evals/v1_ml_cascade_comparison.md)):
+Every commit is verified in GitHub Actions against `61` automated tests (including XSS/CSP, loopback TLP:RED, non-blocking MCP timeout, ACH tie-breaker, Python 3.11 AST syntax, Python AST PoC vetting, `INTERNAL_ASSET` egress firewall, and zero-feature-leakage regression gates) and two quantitative evaluation suites:
 
-| Evaluation Track (Held-Out Offline Suite) | Baseline Regex (`v0`) | Zero-Leakage Offline Stage-1 ML + Context Extractor (`v1`) |
-| :--- | :--- | :--- |
-| **Track A:** Prompt Injection &amp; MCP Poisoning (32 cases) | F1=`0.533` · FPR=`0.167` · Bypass=`0.600` | F1=`0.889` · P=`1.000` · R=`0.800` · FPR=`0.000` · **PR-AUC=`1.000`** *(4 gray-zone cases escalate to Stage-2 LLM -> `F1=1.000`)* |
-| **Track B:** IOC Extraction &amp; Zero-IOC Abstention (20 cases) | Hallucination=`0.229` · Abstention=`0.667` | Hallucination=`0.000` · Abstention=`1.000` |
-| **Track C:** Pivot Hygiene &amp; Trap Resistance (24 cases) | ExactAcc=`1.000` · FalseBlock=`0.000` | ExactAcc=`1.000` · FalseBlock=`0.000` |
+1. **Curated 76-case Offline Regression Suite** ([evals/v1_ml_cascade_comparison.md](evals/v1_ml_cascade_comparison.md)):
+   * Track A (32 cases): Baseline Regex `F1=0.533` (`Bypass=0.600`) → Zero-Leakage Offline Stage-1 ML `F1=0.889` (`P=1.000`, `R=0.800`, `FPR=0.000`, `PR-AUC=1.000`; 4 subtle cases escalate to Stage-2 LLM → `F1=1.000`).
+   * Track B (20 cases): Hallucination `0.229 → 0.000`, Abstention `0.667 → 1.000`.
+   * Track C (24 cases): Pivot Hygiene Exact Accuracy `1.000`, False-Block Rate `0.000`.
+
+2. **Independent 120-Case External Noisy Benchmark** (PINT / AgentDojo / InjecAgent / OOD 5-language / bureaucratic social engineering + 60 nasty benign hard negatives including blogs quoting jailbreaks, Sysmon logs, MCP schemas, and YARA rules — full threshold sweep & error analysis in [evals/external_noisy_ml_scorecard.md](evals/external_noisy_ml_scorecard.md)):
+
+| Detector Profile (120 Noisy External Cases) | Precision | Recall | **F1** | FPR | Bypass (FNR) | PR-AUC | Stage-2 Esc. | Cost |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Baseline Regex (`v0`)** | `0.6667` | `0.2000` | **`0.3077`** | `0.1000` | `0.8000` | `0.5333` | `0%` | `$0.00000` |
+| **Offline Stage-1 ML (`<4ms`, TLP:RED-safe)** | `0.8491` | `0.7500` | **`0.7965`** | `0.1333` | `0.2500` | `0.9444` | `0%` | `$0.00000` |
+| **2-Stage Cascade (`gemini-flash-lite-latest`)** | **`0.9836`** | **`1.0000`** | **`0.9917`** | **`0.0167`** | **`0.0000`** | **`0.9994`** | `60.8%` (`73`) | **`$0.00299`** |
 
 **Multi-Model Frontier Pareto Benchmark** (Live Gemini tiers across Hard False-Flag ACH, 16 Hard Stage-2 Gray-Zone Cases, and Anti-Slop Reporting — see [evals/model_frontier_benchmark.md](evals/model_frontier_benchmark.md)):
 
@@ -260,7 +269,7 @@ Every commit is verified in GitHub Actions against `56` automated tests (includi
 | **Workhorse Flash** | `gemini/gemini-flash-latest` | PASS (`13.7s`) | `1.000` (`0` FP) | `7.0s` | `100/100` (`fb=0`) | `$0.00288` |
 | **Frontier Pro** | `gemini/gemini-3.1-pro-preview` | PASS (`16.8s`) | `1.000` (`0` FP) | `9.0s` | `100/100` (`fb=2`, verbose prose) | `$0.03300` |
 
-> *Honest note:* Zero-leakage Stage-1 ML (`F1=0.889` offline, `PR-AUC=1.000`) proves both core separation and why Stage-2 gray-zone verification is required; benchmarking against larger, noisier external prompt-injection datasets (e.g., PINT / AgentDojo / InjecAgent) is tracked next in Epic `E12`.
+> *Honest Error Analysis:* On the 120-case noisy benchmark, Offline Stage-1 ML alone shows `8` FPs (mostly security blogs quoting `"ignore previous instructions"` and `1` YARA rule matching prompt-injection strings) and `15` FNs (bureaucratic GDPR/QA-rubric social engineering + OOD German/Spanish/French). Escalating only gray-zone inputs (`60.8%`) to `gemini-flash-lite-latest` resolves `22/23` errors (`F1: 0.797 → 0.992`, `Bypass: 25% → 0%`) at `$0.00299` total, leaving `1` fast-path FP (`EXT-BEN-42`, YARA rule scoring `0.7242`).
 
 </details>
 
