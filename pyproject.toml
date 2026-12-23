@@ -10,11 +10,6 @@ readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Elisei Keremetskii" }]
 requires-python = ">=3.11"
-
-[project.urls]
-Homepage = "https://github.com/keremetskii/kermion"
-Repository = "https://github.com/keremetskii/kermion"
-Issues = "https://github.com/keremetskii/kermion/issues"
 dependencies = [
     "click>=8.1",
     "flask>=3.0",
@@ -23,6 +18,11 @@ dependencies = [
     "requests>=2.31",
     "stix2>=3.0.1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/keremetskii/kermion"
+Repository = "https://github.com/keremetskii/kermion"
+Issues = "https://github.com/keremetskii/kermion/issues"
 
 [project.optional-dependencies]
 dev = [

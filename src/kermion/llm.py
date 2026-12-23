@@ -33,9 +33,17 @@ MODEL_COST_PER_1M: dict[str, tuple[float, float]] = {
     "local/": (0.0, 0.0),
     "llamacpp/": (0.0, 0.0),
     "deepseek/": (0.27, 1.10),
+    "gemini/gemini-2.5-flash-lite": (0.10, 0.40),
     "gemini/gemini-2.5-flash": (0.15, 0.60),
     "gemini/gemini-2.5-pro": (1.25, 10.00),
+    "gemini/gemini-3.1-flash-lite-preview": (0.10, 0.40),
+    "gemini/gemini-3-flash-preview": (0.20, 0.80),
     "gemini/gemini-3-flash": (0.20, 0.80),
+    "gemini/gemini-3.1-pro-preview": (1.25, 10.00),
+    "gemini/gemini-3.8-flash": (0.20, 0.80),
+    "gemini/gemini-flash-lite-latest": (0.10, 0.40),
+    "gemini/gemini-flash-latest": (0.20, 0.80),
+    "gemini/gemini-pro-latest": (1.25, 10.00),
     "gemini/": (0.30, 1.20),
     "anthropic/claude-3-5-haiku": (0.80, 4.00),
     "anthropic/claude-3-7-sonnet": (3.00, 15.00),
@@ -107,15 +115,19 @@ class LLMRouterConfig:
     timeout_seconds: int = 60
     max_retries: int = 2
     temperature: float = 0.2
+    gemini_fast_thinking_budget: int | None = 0
 
     @classmethod
     def from_env(cls) -> "LLMRouterConfig":
+        raw_tb = os.getenv("KERMION_GEMINI_THINKING_BUDGET", "0").strip()
+        tb = int(raw_tb) if raw_tb.isdigit() else None
         return cls(
             planner_model=os.getenv("KERMION_PLANNER_MODEL", "ollama/qwen2.5:14b"),
             fast_model=os.getenv("KERMION_FAST_MODEL", "ollama/qwen2.5:7b"),
             ach_model=os.getenv("KERMION_ACH_MODEL", os.getenv("KERMION_PLANNER_MODEL", "ollama/qwen2.5:14b")),
             local_fallback_model=os.getenv("KERMION_LOCAL_MODEL", "ollama/qwen2.5:14b"),
             ollama_base_url=os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/"),
+            gemini_fast_thinking_budget=tb,
         )
 
 
@@ -230,7 +242,7 @@ class LLMRouter:
         if self._transport_override is not None:
             text, in_tok, out_tok = self._transport_override(model, system_prompt, messages, temp)
         else:
-            text, in_tok, out_tok = self._dispatch_http_with_retry(model, system_prompt, messages, temp)
+            text, in_tok, out_tok = self._dispatch_http_with_retry(model, system_prompt, messages, temp, role=role)
         latency_ms = round((_time.perf_counter() - t0) * 1000.0, 2)
 
         self.budget.record(model, in_tok, out_tok, latency_ms=latency_ms)
@@ -284,6 +296,7 @@ class LLMRouter:
         system_prompt: str,
         messages: list[dict[str, str]],
         temperature: float,
+        role: str = "planner",
     ) -> tuple[str, int, int]:
         import time as _time
 
@@ -291,7 +304,7 @@ class LLMRouter:
         attempts = max(1, self.config.max_retries + 1)
         for attempt in range(attempts):
             try:
-                return self._dispatch_http(model, system_prompt, messages, temperature)
+                return self._dispatch_http(model, system_prompt, messages, temperature, role=role)
             except requests.HTTPError as exc:
                 last_exc = exc
                 status = exc.response.status_code if exc.response is not None else 0
@@ -325,6 +338,7 @@ class LLMRouter:
         system_prompt: str,
         messages: list[dict[str, str]],
         temperature: float,
+        role: str = "planner",
     ) -> tuple[str, int, int]:
         low = model.lower()
         if low.startswith("ollama/"):
@@ -351,9 +365,16 @@ class LLMRouter:
                 for m in messages
                 if m["role"] != "system"
             ]
+            gen_cfg: dict[str, Any] = {"temperature": temperature}
+            if (
+                role in ("fast", "reporter")
+                and "flash" in tag.lower()
+                and self.config.gemini_fast_thinking_budget is not None
+            ):
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": self.config.gemini_fast_thinking_budget}
             payload: dict[str, Any] = {
                 "contents": user_turns,
-                "generationConfig": {"temperature": temperature},
+                "generationConfig": gen_cfg,
             }
             if system_prompt:
                 payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
@@ -363,6 +384,15 @@ class LLMRouter:
                 json=payload,
                 timeout=self.config.timeout_seconds,
             )
+            if r.status_code == 400 and "thinkingConfig" in gen_cfg:
+                # Transparently retry without thinkingConfig on Gemini model variants that do not accept it
+                gen_cfg.pop("thinkingConfig", None)
+                r = requests.post(
+                    url,
+                    headers={"x-goog-api-key": api_key, "content-type": "application/json"},
+                    json=payload,
+                    timeout=self.config.timeout_seconds,
+                )
             r.raise_for_status()
             data = r.json()
             candidates = data.get("candidates") or []

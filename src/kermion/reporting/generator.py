@@ -14,6 +14,7 @@ Why even a weak/small local 7B-14B LLM outputs crisp, zero-slop CTI reports here
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from typing import Any, Callable
 
 from ..ach import ACHEvaluation
@@ -151,10 +152,11 @@ def compile_factsheet_from_store(
         )
         f_idx += 1
 
-    # Build 3-state IndicatorRecords for non-blocked observables
+    # Build 3-state IndicatorRecords strictly for HygieneAction.ALLOW observables
+    # (excludes both BLOCK sinkholes/private IPs and REROUTE shared CDN/Cloudflare proxies!)
     indicators: list[IndicatorRecord] = []
     for e in entities:
-        if e.hygiene_status == HygieneAction.BLOCK:
+        if e.hygiene_status != HygieneAction.ALLOW:
             continue
         if e.entity_type in (
             EntityType.IP,
@@ -303,29 +305,97 @@ class MicroSlotReportGenerator:
     def _heading_line(self, slot: SectionSlotSpec) -> str:
         return f"{'#' * slot.heading_level} {slot.heading}"
 
+    _LOW_SIGNAL_FACT_RE = re.compile(
+        r"(?:returned\s+0\b|has\s+no\s+(?:passive|indexed)\s+record|0\s+pulse\(s\),\s*0\s+passive\s+DNS|"
+        r"not\s+currently\s+listed|returned\s+HTTP\s+40[13])",
+        re.I,
+    )
+
     def _slice_facts(self, factsheet: FactSheet, slot: SectionSlotSpec) -> list[FactItem]:
         if not slot.allowed_fact_types:
-            return factsheet.facts[:10]
-        allowed_set = set(slot.allowed_fact_types)
-        filtered = [f for f in factsheet.facts if f.fact_type in allowed_set]
-        return filtered[:10] if filtered else factsheet.facts[:6]
+            candidates = list(factsheet.facts)
+            limit = 10
+        else:
+            allowed_set = set(slot.allowed_fact_types)
+            filtered = [f for f in factsheet.facts if f.fact_type in allowed_set]
+            candidates = filtered if filtered else list(factsheet.facts)
+            limit = 10 if filtered else 6
+
+        high_priority_types = {
+            FactType.ANALYTIC_JUDGMENT,
+            FactType.ATTRIBUTION_EVIDENCE,
+            FactType.CVE,
+            FactType.TTP,
+            FactType.VICTIMOLOGY,
+        }
+
+        def _rank(f: FactItem) -> int:
+            if f.fact_type in high_priority_types:
+                return 0
+            if self._LOW_SIGNAL_FACT_RE.search(f.text):
+                return 2
+            return 1
+
+        ranked = sorted(candidates, key=_rank)
+        return ranked[:limit]
+
+    def _defang_prose_text(self, text: str, factsheet: FactSheet, profile: StyleProfile) -> str:
+        """Deterministically defang indicator values inside prose when the StyleProfile requires defanging."""
+        if profile.formatting.defang_style not in ("brackets_hxxp", "dual"):
+            return text
+        out = text
+        # Replace longest indicators first so `lc.bonus202.org` is defanged before `bonus202.org`
+        defangable = sorted(
+            (
+                ind
+                for ind in factsheet.indicators
+                if ind.ioc_type in ("url", "domain", "ip", "ipv4")
+                and ind.technical_value
+                and ind.technical_value != ind.display_value
+            ),
+            key=lambda i: len(i.technical_value),
+            reverse=True,
+        )
+        for ind in defangable:
+            pat = re.compile(
+                rf"(?<![A-Za-z0-9\-\[\.])({re.escape(ind.technical_value)})(?![A-Za-z0-9\-])",
+                re.I,
+            )
+            out = pat.sub(ind.display_value, out)
+        return out
 
     def _build_micro_prompt(
         self,
         slot: SectionSlotSpec,
         slot_facts: list[FactItem],
+        factsheet: FactSheet,
         profile: StyleProfile,
         prior_violations: list[str] | None = None,
     ) -> str:
-        facts_block = "\n".join(f"- [{f.id}] ({f.admiralty_grade}, {f.fact_type.value}): {f.text}" for f in slot_facts)
+        facts_block = "\n".join(
+            f"- [{f.id}] ({f.admiralty_grade}, {f.fact_type.value}): {self._defang_prose_text(f.text, factsheet, profile)}"
+            for f in slot_facts
+        )
         lines = [
             f"Write ONLY the section '{slot.heading}' for a {profile.name} ({profile.target_audience}).",
             f"STRICT CONSTRAINTS: max {slot.max_sentences or 4} sentences; active voice; plain factual prose.",
             "EVERY factual sentence MUST cite at least one valid [F#] from the list below.",
             "NEVER invent CVEs, ATT&CK IDs, hashes, IPs, or statistics not present in the facts.",
-            "NEVER combine Likelihood (likely/unlikely) and Confidence (high/moderate/low confidence) in the same sentence.",
+            "NEVER combine Likelihood (likely/unlikely/probable) and Confidence (high/moderate/low confidence) in the same sentence.",
             "FORBIDDEN SLOP: delve, tapestry, underscores, paramount, ever-evolving threat landscape, robust, sophisticated, bad actors, In conclusion.",
         ]
+        if profile.formatting.defang_style in ("brackets_hxxp", "dual"):
+            lines.append(
+                "DEFANGING: Keep all domains, URLs, and IP addresses defanged with [.] (e.g., example[.]com). "
+                "NEVER defang CVEs, ATT&CK T-IDs, or software versions."
+            )
+        if slot.output_format == "bullets":
+            lines.append("FORMAT: Output concise markdown bullets starting with '* ', each ending with [F#].")
+        if slot.require_confidence_tag:
+            lines.append(
+                "CONFIDENCE TAG: Prefix each bullet with [High Confidence], [Moderate Confidence], or [Low Confidence], "
+                "and do NOT use likelihood words (likely, unlikely, probable) in that same bullet."
+            )
         if slot.exemplar_snippet:
             lines.append(f"STYLE EXEMPLAR (match this density & tone, do not copy facts):\n{slot.exemplar_snippet}")
         lines.append(f"VERIFIED FACTS:\n{facts_block}")
@@ -333,7 +403,13 @@ class MicroSlotReportGenerator:
             lines.append("FIX THESE EXACT LINTER VIOLATIONS FROM YOUR PREVIOUS DRAFT:\n- " + "\n- ".join(prior_violations))
         return "\n\n".join(lines)
 
-    def _deterministic_extractive_fallback(self, slot: SectionSlotSpec, slot_facts: list[FactItem]) -> str:
+    def _deterministic_extractive_fallback(
+        self,
+        slot: SectionSlotSpec,
+        slot_facts: list[FactItem],
+        factsheet: FactSheet,
+        profile: StyleProfile,
+    ) -> str:
         """Zero-slop, 100% grounded fallback if no LLM is attached or a weak LLM fails linting."""
         if not slot_facts:
             return "Insufficient verified telemetry was collected for this section (`INSUFFICIENT_EVIDENCE`)."
@@ -343,10 +419,13 @@ class MicroSlotReportGenerator:
             out = []
             for f in chosen:
                 conf = "[Moderate Confidence] " if slot.require_confidence_tag else ""
-                out.append(f"* {conf}{f.text.rstrip('.')} [{f.id}].")
+                safe_text = self._defang_prose_text(f.text.rstrip("."), factsheet, profile)
+                out.append(f"* {conf}{safe_text} [{f.id}].")
             return "\n".join(out)
         # Concise active prose assembled directly from verified facts (defanged safely)
-        return " ".join(f"{f.text.rstrip('.')} [{f.id}]." for f in chosen)
+        return " ".join(
+            f"{self._defang_prose_text(f.text.rstrip('.'), factsheet, profile)} [{f.id}]." for f in chosen
+        )
 
     def _generate_prose_slot(
         self,
@@ -357,7 +436,7 @@ class MicroSlotReportGenerator:
         llm_callback: LLMProseCallback | None,
     ) -> tuple[str, SlotAudit]:
         if llm_callback is None:
-            txt = self._deterministic_extractive_fallback(slot, slot_facts)
+            txt = self._deterministic_extractive_fallback(slot, slot_facts, factsheet, profile)
             rep = self.linter.lint_slot(
                 slot.slot_id,
                 txt,
@@ -371,7 +450,7 @@ class MicroSlotReportGenerator:
         prior_fixes: list[str] | None = None
         last_report: LintReport | None = None
         for attempt in range(1, self.max_repairs + 2):
-            prompt = self._build_micro_prompt(slot, slot_facts, profile, prior_violations=prior_fixes)
+            prompt = self._build_micro_prompt(slot, slot_facts, factsheet, profile, prior_violations=prior_fixes)
             draft = llm_callback(prompt, slot, attempt).strip()
             report = self.linter.lint_slot(
                 slot.slot_id,
@@ -387,7 +466,7 @@ class MicroSlotReportGenerator:
             prior_fixes = [f"[{v.rule_id}] {v.message} -> {v.repair_instruction}" for v in report.hard_fails or report.violations]
 
         # Bounded retries exhausted on weak LLM -> safe deterministic fallback (never ship slop!)
-        fallback_txt = self._deterministic_extractive_fallback(slot, slot_facts)
+        fallback_txt = self._deterministic_extractive_fallback(slot, slot_facts, factsheet, profile)
         fb_report = self.linter.lint_slot(
             slot.slot_id,
             fallback_txt,

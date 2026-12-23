@@ -25,6 +25,24 @@ from .base import BaseConnector
 USER_AGENT = "Kermion-CTI/0.1.0 (defensive-cti-research; apache-2.0)"
 DEFAULT_TIMEOUT = 15
 
+_TWO_PART_PUBLIC_SUFFIXES = {
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
+    "co.jp", "ne.jp", "or.jp", "com.br", "com.cn", "com.tw", "com.hk",
+    "co.kr", "co.in", "co.nz", "co.za", "com.mx", "com.tr", "com.ua",
+    "com.pl", "com.sg", "com.my", "com.ar", "co.il", "co.id",
+}
+
+
+def extract_apex_domain(domain: str) -> str:
+    """Extract registrable apex domain (e.g., `lc.bonus202.org` -> `bonus202.org`) for RDAP/SPF/NS pivots."""
+    labels = [p for p in domain.lower().strip().rstrip(".").split(".") if p]
+    if len(labels) <= 2:
+        return ".".join(labels)
+    last_two = ".".join(labels[-2:])
+    if last_two in _TWO_PART_PUBLIC_SUFFIXES and len(labels) >= 3:
+        return ".".join(labels[-3:])
+    return last_two
+
 
 class ShodanInternetDBConnector(BaseConnector):
     """Keyless IP enrichment: open ports, hostnames, CPEs, tags, known CVEs."""
@@ -155,8 +173,10 @@ class RDAPConnector(BaseConnector):
     min_interval_seconds = 1.0
 
     def fetch(self, entity_type: EntityType, value: str) -> ConnectorResult:
+        query_domain = value
         if entity_type == EntityType.DOMAIN:
-            url = f"https://rdap.org/domain/{quote(value)}"
+            query_domain = extract_apex_domain(value)
+            url = f"https://rdap.org/domain/{quote(query_domain)}"
         elif entity_type == EntityType.IP:
             url = f"https://rdap.org/ip/{quote(value)}"
         else:
@@ -194,14 +214,18 @@ class RDAPConnector(BaseConnector):
             "abuse_emails": sorted(set(abuse_emails)),
             "rdap_name": data.get("name"),
             "rdap_country": data.get("country"),
+            "rdap_apex_domain": query_domain if entity_type == EntityType.DOMAIN else None,
         }
-        entities.append((entity_type, value, meta))
+        target_val = query_domain if entity_type == EntityType.DOMAIN else value
+        entities.append((entity_type, target_val, meta))
+        if entity_type == EntityType.DOMAIN and query_domain != value:
+            rels.append((EntityType.DOMAIN, query_domain, RelationshipType.HAS_SUBDOMAIN, EntityType.DOMAIN, value, {"via": "rdap_apex"}))
         for em in set(abuse_emails):
             entities.append((EntityType.EMAIL, em, {"role": "rdap_contact"}))
-            rels.append((entity_type, value, RelationshipType.ASSOCIATED_WITH, EntityType.EMAIL, em, {"role": "rdap_contact"}))
+            rels.append((entity_type, target_val, RelationshipType.ASSOCIATED_WITH, EntityType.EMAIL, em, {"role": "rdap_contact"}))
 
         facts = [
-            f"RDAP for {value}: registered={events.get('registration')}, NS={nameservers[:4]}, contacts={abuse_emails[:3]}."
+            f"RDAP for {target_val}: registered={events.get('registration')}, NS={nameservers[:4]}, contacts={abuse_emails[:3]}."
         ]
         return ConnectorResult(
             source_name=self.name,
@@ -210,7 +234,7 @@ class RDAPConnector(BaseConnector):
             entities=entities,
             relationships=rels,
             facts=facts,
-            root_origin_id=f"icann_rdap:{entity_type.value}:{value}",
+            root_origin_id=f"icann_rdap:{entity_type.value}:{target_val}",
         )
 
 
@@ -288,6 +312,12 @@ class DoHConnector(BaseConnector):
         ns_clean = [ns.lower().rstrip(".") for ns in records.get("NS", [])]
         entities.append((EntityType.DOMAIN, value, {"nameservers": ns_clean, "mx": records.get("MX", [])}))
 
+        # If target is a subdomain (e.g. lc.bonus202.org), surface parent apex domain for RDAP/SPF/CT pivoting!
+        apex = extract_apex_domain(value)
+        if apex and apex != value.lower():
+            entities.append((EntityType.DOMAIN, apex, {"discovered_via": "parent_apex_of_subdomain"}))
+            rels.append((EntityType.DOMAIN, apex, RelationshipType.HAS_SUBDOMAIN, EntityType.DOMAIN, value, {"via": "dns_hierarchy"}))
+
         # Origin IP leak check inside SPF TXT records
         spf_ips: list[str] = []
         for txt in records.get("TXT", []):
@@ -326,6 +356,11 @@ class UrlscanSearchConnector(BaseConnector):
         import os
 
         self.api_key = api_key if api_key is not None else os.getenv("URLSCAN_API_KEY", "")
+
+    def supports(self, entity_type: EntityType) -> bool:
+        if entity_type == EntityType.FAVICON_HASH and not self.api_key:
+            return False
+        return super().supports(entity_type)
 
     def fetch(self, entity_type: EntityType, value: str) -> ConnectorResult:
         if entity_type == EntityType.DOMAIN:

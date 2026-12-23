@@ -124,3 +124,100 @@ def test_tier1_and_tier2_connectors_parse_live_schemas_cleanly() -> None:
     with patch("requests.get", return_value=_mock_resp(kev_payload)):
         res = CISAKEVConnector().fetch(EntityType.CVE, "CVE-2024-21887")
         assert res.entities[0][2]["in_cisa_kev"] is True
+
+
+def test_pyproject_toml_is_valid_pep621() -> None:
+    import tomllib
+
+    pyproject_path = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    project = data["project"]
+    assert isinstance(project.get("dependencies"), list) and len(project["dependencies"]) >= 5
+    urls = project.get("urls", {})
+    assert "dependencies" not in urls
+    assert all(isinstance(v, str) and v.startswith("https://") for v in urls.values())
+
+
+def test_live_run_guards_cardinality_gate_urlscan_censys_and_apex_domain() -> None:
+    from kermion.connectors.keyless_osint import UrlscanSearchConnector, extract_apex_domain
+
+    # Apex domain helper for RDAP/DoH subdomain pivoting
+    assert extract_apex_domain("lc.bonus202.org") == "bonus202.org"
+    assert extract_apex_domain("a.b.bank.co.uk") == "bank.co.uk"
+
+    # Urlscan skips FAVICON_HASH without API key (avoids anonymous HTTP 403), enables with API key
+    assert UrlscanSearchConnector(api_key="").supports(EntityType.DOMAIN) is True
+    assert UrlscanSearchConnector(api_key="").supports(EntityType.FAVICON_HASH) is False
+    assert UrlscanSearchConnector(api_key="test-key").supports(EntityType.FAVICON_HASH) is True
+
+    # Shodan Global Cardinality Gate rejects generic 16k-host default favicon pollution
+    m_sho = MagicMock()
+    m_sho.status_code = 200
+    m_sho.raise_for_status.return_value = None
+    m_sho.json.return_value = {
+        "total": 16071,
+        "matches": [{"ip_str": f"198.51.100.{i}", "org": "Generic Cloud", "port": 80} for i in range(1, 21)],
+    }
+    with patch("requests.get", return_value=m_sho):
+        res = ShodanSearchConnector(api_key="k").fetch(EntityType.FAVICON_HASH, "-2083333813")
+        assert res.raw_payload["cardinality_gated"] is True
+        assert res.relationships == []
+        assert not any(et == EntityType.IP for et, _, _ in res.entities)
+        assert res.entities[0][2]["generic_artifact_noise"] is True
+
+    # Censys 403 degrades gracefully without crashing the investigation loop
+    m_cen = MagicMock()
+    m_cen.status_code = 403
+    with patch("requests.get", return_value=m_cen):
+        res = CensysSearchConnector(api_id="id", api_secret="sec").fetch(EntityType.IP, "8.216.33.83")
+        assert res.entities == []
+        assert res.raw_payload["status"] == 403
+
+
+def test_report_generator_excludes_reroute_cdn_ips_and_defangs_live_facts() -> None:
+    from kermion.engine import KermionEngine
+    from kermion.models import EntityType, ExplorationNodeType, HygieneAction
+    from kermion.reporting import MicroSlotReportGenerator, compile_factsheet_from_store, get_builtin_profile
+    from kermion.storage import DualGraphStore
+
+    store = DualGraphStore(":memory:")
+    engine = KermionEngine(store=store)
+    inv = engine.start_investigation(
+        title="Live Vidar Pivot: lc.bonus202.org",
+        objective="Map Vidar C2 infrastructure without Cloudflare CDN leakage",
+        seed_type=EntityType.DOMAIN,
+        seed_value="lc.bonus202.org",
+    )
+    # Ingest Cloudflare CDN IP 104.21.53.75 (automatically marked REROUTE by Pivot Hygiene!)
+    engine.ingest_local_text(inv.id, "Passive DNS links lc.bonus202.org to Cloudflare CDN 104.21.53.75.", "dns.txt")
+    # Add low-signal zero-hit fact BEFORE high-signal Vidar hit (mimicking live run ordering)
+    store.add_exploration_node(
+        inv.id,
+        ExplorationNodeType.FACT,
+        "urlscan lookup",
+        content={"facts": ["urlscan.io passive index returned 0 historical scan(s) for domain:lc.bonus202.org."]},
+        admiralty_grade="B3",
+    )
+    store.add_exploration_node(
+        inv.id,
+        ExplorationNodeType.FACT,
+        "threatfox lookup",
+        content={"facts": ["ThreatFox matched 3 IOC record(s) for lc.bonus202.org; malware families=['Vidar']."]},
+        admiralty_grade="B3",
+    )
+
+    fs = compile_factsheet_from_store(store, inv.id)
+    ioc_vals = {ind.technical_value for ind in fs.indicators}
+    assert "lc.bonus202.org" in ioc_vals
+    assert "104.21.53.75" not in ioc_vals  # Cloudflare REROUTE IP MUST NOT leak into IOC blocklist!
+
+    profile = get_builtin_profile("campaign_attribution")
+    rep = MicroSlotReportGenerator().generate(fs, profile)
+    assert rep.overall_lint_passed is True
+    assert rep.overall_quality_score >= 95
+    # Verify prose slots defanged live domain and prioritized ThreatFox Vidar hit ahead of 0-scan fact
+    bluf_section = rep.markdown.split("## Executive Summary (BLUF)")[1].split("## Key Judgments")[0]
+    assert "lc[.]bonus202[.]org" in bluf_section
+    assert "lc.bonus202.org" not in bluf_section
+    assert bluf_section.index("Vidar") < bluf_section.index("returned 0")
+    store.close()

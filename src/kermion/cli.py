@@ -179,11 +179,11 @@ def investigate(
             (out_path / fname).write_text(content, encoding="utf-8")
 
         if router is not None:
-            fs = compile_factsheet_from_store(store, inv.id)
-            profile = StyleProfile.load_file(style) if Path(style).exists() else get_builtin_profile(style)
-            rep = MicroSlotReportGenerator().generate(fs, profile, llm_fn=router.make_report_callback(TLPLevel(tlp)))
-            (out_path / f"report_{profile.profile_id}.md").write_text(rep.markdown, encoding="utf-8")
             ach_eval = planner.generate_devils_advocate_ach(store, inv.id) if planner else None
+            fs = compile_factsheet_from_store(store, inv.id, ach=ach_eval, overlaps=summary.silent_overlaps)
+            profile = StyleProfile.load_file(style) if Path(style).exists() else get_builtin_profile(style)
+            rep = MicroSlotReportGenerator().generate(fs, profile, llm_callback=router.make_report_callback(TLPLevel(tlp)))
+            (out_path / f"report_{profile.profile_id}.md").write_text(rep.markdown, encoding="utf-8")
             if ach_eval:
                 ach_lines = ["# Devil's Advocate ACH Matrix", ""]
                 for hyp, pen in ach_eval.ranked_hypotheses:

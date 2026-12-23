@@ -329,6 +329,14 @@ class VirusTotalPassiveConnector(BaseConnector):
             )
             rels.append((entity_type, value, RelationshipType.USES_CERTIFICATE, EntityType.CERTIFICATE, f"vt_cert:{thumb}", {"via": "virustotal"}))
 
+        # Extract historical DNS records already included in VirusTotal domain payload (0 extra API calls!)
+        if entity_type == EntityType.DOMAIN:
+            for rec in attrs.get("last_dns_records", [])[:25]:
+                if isinstance(rec, dict) and rec.get("type") == "A" and rec.get("value"):
+                    ip_val = str(rec["value"])
+                    entities.append((EntityType.IP, ip_val, {"source": "virustotal_dns"}))
+                    rels.append((EntityType.DOMAIN, value, RelationshipType.RESOLVES_TO, EntityType.IP, ip_val, {"via": "virustotal"}))
+
         facts = [f"VirusTotal passive lookup for {value}: malicious={mal}, suspicious={susp}, reputation={attrs.get('reputation')}, tags={tags[:5]}."]
         return ConnectorResult(
             source_name=self.name,
@@ -425,7 +433,27 @@ class AlienVaultOTXConnector(BaseConnector):
                 entities.append((EntityType.INTRUSION_SET, str(adv), {"source": "alienvault_otx"}))
                 rels.append((EntityType.INTRUSION_SET, str(adv), RelationshipType.ASSOCIATED_WITH, entity_type, value, {"via": "otx_pulse"}))
 
-        facts = [f"AlienVault OTX for {value}: {len(pulses)} pulse(s), sample={pulse_names[:3]}."]
+        # Also fetch free OTX passive DNS resolutions for domains/IPs
+        pdns_count = 0
+        if entity_type in (EntityType.DOMAIN, EntityType.IP):
+            try:
+                pdns_url = f"https://otx.alienvault.com/api/v1/indicators/{kind_map[entity_type]}/{quote(value)}/passive_dns"
+                pr = requests.get(pdns_url, headers={"X-OTX-API-KEY": self.api_key, "User-Agent": USER_AGENT}, timeout=DEFAULT_TIMEOUT)
+                if pr.status_code == 200:
+                    pdns_rows = pr.json().get("passive_dns", [])
+                    pdns_count = len(pdns_rows)
+                    for row in pdns_rows[:20]:
+                        addr = str(row.get("address", "")).strip()
+                        host = str(row.get("hostname", "")).strip().lower()
+                        rtype = str(row.get("record_type", "")).upper()
+                        if rtype == "A" and addr and host:
+                            entities.append((EntityType.IP, addr, {"source": "otx_pdns", "first": row.get("first"), "last": row.get("last")}))
+                            entities.append((EntityType.DOMAIN, host, {"source": "otx_pdns"}))
+                            rels.append((EntityType.DOMAIN, host, RelationshipType.RESOLVES_TO, EntityType.IP, addr, {"via": "otx_pdns"}))
+            except Exception:
+                pass
+
+        facts = [f"AlienVault OTX for {value}: {len(pulses)} pulse(s), {pdns_count} passive DNS record(s), sample={pulse_names[:3]}."]
         return ConnectorResult(
             source_name=self.name,
             query_ref=url,
@@ -446,9 +474,14 @@ class ShodanSearchConnector(BaseConnector):
     is_active = False
     min_interval_seconds = 1.2
 
-    def __init__(self, api_key: str | None = None) -> None:
+    MAX_ARTIFACT_PIVOT_HOSTS = 250  # Global Cardinality Gate: reject generic default favicons/JARMs
+
+    def __init__(self, api_key: str | None = None, max_artifact_pivot_hosts: int | None = None) -> None:
         super().__init__()
         self.api_key = api_key if api_key is not None else os.getenv("SHODAN_API_KEY", "")
+        self.max_artifact_pivot_hosts = (
+            self.MAX_ARTIFACT_PIVOT_HOSTS if max_artifact_pivot_hosts is None else max_artifact_pivot_hosts
+        )
 
     def fetch(self, entity_type: EntityType, value: str) -> ConnectorResult:
         if not self.api_key:
@@ -486,23 +519,39 @@ class ShodanSearchConnector(BaseConnector):
                 root_origin_id=f"shodan_host:{value}",
             )
 
-        # Artifact search (favicon hash or JA4/JARM)
+        # Artifact search (favicon hash or JA4/JARM) with Global Cardinality Gate
         query = f"http.favicon.hash:{value}" if entity_type == EntityType.FAVICON_HASH else f"ssl.jarm:{value}"
         url = f"https://api.shodan.io/shodan/host/search?key={quote(self.api_key)}&query={quote(query)}"
         resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=DEFAULT_TIMEOUT)
         resp.raise_for_status()
         data = resp.json()
         matches = data.get("matches", [])
+        total = int(data.get("total", len(matches)))
+        if total > self.max_artifact_pivot_hosts:
+            facts = [
+                f"Shodan search '{query}' matched {total} hosts globally (exceeds cardinality gate "
+                f"{self.max_artifact_pivot_hosts}); skipped host ingestion to prevent false clustering "
+                f"on generic/default infrastructure artifact."
+            ]
+            return ConnectorResult(
+                source_name=self.name,
+                query_ref=f"https://api.shodan.io/shodan/host/search?query={query}",
+                raw_payload={"query": query, "total": total, "cardinality_gated": True},
+                entities=[(entity_type, value, {"global_cardinality": total, "generic_artifact_noise": True})],
+                relationships=[],
+                facts=facts,
+                root_origin_id=f"shodan_search:{query}",
+            )
         for m in matches[:20]:
             ip_str = m.get("ip_str")
             if ip_str:
                 entities.append((EntityType.IP, str(ip_str), {"shodan_org": m.get("org"), "shodan_port": m.get("port")}))
                 rels.append((EntityType.IP, str(ip_str), RelationshipType.ASSOCIATED_WITH, entity_type, value, {"via": "shodan_search"}))
-        facts = [f"Shodan search '{query}' returned {data.get('total', len(matches))} host(s) (ingested {len(entities)})."]
+        facts = [f"Shodan search '{query}' returned {total} host(s) (ingested {len(entities)})."]
         return ConnectorResult(
             source_name=self.name,
             query_ref=f"https://api.shodan.io/shodan/host/search?query={query}",
-            raw_payload={"query": query, "total": data.get("total", len(matches))},
+            raw_payload={"query": query, "total": total},
             entities=entities,
             relationships=rels,
             facts=facts,
@@ -529,6 +578,16 @@ class CensysSearchConnector(BaseConnector):
             raise RuntimeError("CENSYS_API_ID and CENSYS_API_SECRET are required.")
         url = f"https://search.censys.io/api/v2/hosts/{quote(value)}"
         resp = requests.get(url, auth=(self.api_id, self.api_secret), headers={"User-Agent": USER_AGENT}, timeout=DEFAULT_TIMEOUT)
+        if resp.status_code in (401, 403):
+            return ConnectorResult(
+                source_name=self.name,
+                query_ref=url,
+                raw_payload={"status": resp.status_code, "ip": value, "detail": "Censys v2 API access denied"},
+                entities=[],
+                relationships=[],
+                facts=[f"Censys Search v2 returned HTTP {resp.status_code} for {value} (check account tier or API access)."],
+                root_origin_id=f"censys:{value}",
+            )
         resp.raise_for_status()
         data: dict[str, Any] = resp.json().get("result", {})
         services = data.get("services", [])
