@@ -1,0 +1,42 @@
+{
+  "schema_version": "kermion.knowledge.sources.v1",
+  "snapshot_date": "2026-12-23",
+  "packs": [
+    {
+      "source": "attack",
+      "file": "attack.json",
+      "title": "MITRE ATT&CK Enterprise v18 (curated CTI subset)",
+      "license": "Apache-2.0",
+      "upstream_url": "https://attack.mitre.org/",
+      "entry_count": 22,
+      "sha256": "f0a5a7c0bc015b397591a6b2152b623d60b11e39cc958e8217dde16cdd5aafd1"
+    },
+    {
+      "source": "atlas",
+      "file": "atlas.json",
+      "title": "MITRE ATLAS Adversarial Threat Landscape for AI Systems (curated subset)",
+      "license": "Apache-2.0",
+      "upstream_url": "https://atlas.mitre.org/",
+      "entry_count": 12,
+      "sha256": "aa9c1e5ce91e8e5865054d8a60c4bb3e88e14b2ef6618565c8874502b5b1ff6f"
+    },
+    {
+      "source": "fsf",
+      "file": "fsf.json",
+      "title": "Google DeepMind Frontier Safety Framework (curated defensive summary)",
+      "license": "CC-BY-4.0 / Public Summary",
+      "upstream_url": "https://deepmind.google/discover/blog/updating-the-frontier-safety-framework/",
+      "entry_count": 6,
+      "sha256": "14b411e7ba9188fae5190649e8f200e85294e863ebfb9265d69b2d5b5dec62d9"
+    },
+    {
+      "source": "cwe",
+      "file": "cwe.json",
+      "title": "MITRE CWE High-Impact Weaknesses (curated CTI/AI-Sec subset)",
+      "license": "CWE Terms of Use",
+      "upstream_url": "https://cwe.mitre.org/",
+      "entry_count": 12,
+      "sha256": "af809e4514a01e92e80c19deb4b0444e3689e51d080549820f87ad47152a4156"
+    }
+  ]
+}

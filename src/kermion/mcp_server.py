@@ -35,6 +35,7 @@ from .exporters import (
 )
 from .frameworks import FrameworkAnalyzer
 from .hygiene import PivotHygieneEngine
+from .knowledge import KnowledgePack
 from .mcp_registry import TLP_RANK
 from .models import ACHRating, EntityType, HygieneAction, PAPMode, TLPLevel
 from .org_context import evaluate_ssvc
@@ -293,6 +294,20 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {}},
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
     },
+    {
+        "name": "knowledge_lookup",
+        "description": "Zero-latency offline lookup across Kermion's embedded SHA-256 verified MITRE ATT&CK, MITRE ATLAS, DeepMind Frontier Safety Framework (FSF), and CWE knowledge packs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Technique ID (e.g. T1539, AML.T0051, FSF-CYBER-01, CWE-918) or keyword query."},
+                "source": {"type": "string", "enum": ["attack", "atlas", "fsf", "cwe"], "description": "Optional source pack filter."},
+                "limit": {"type": "integer", "default": 5, "minimum": 1, "maximum": 20},
+            },
+            "required": ["query"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 
@@ -350,6 +365,7 @@ class KermionMCPServer:
         self.alias_resolver = AliasResolver()
         self.poc_scanner = FakePoCScanner()
         self.trace_analyzer = AdversarialAgentTraceAnalyzer()
+        self.knowledge = KnowledgePack()
 
     def _is_tlp_visible(self, item_tlp: TLPLevel) -> bool:
         return TLP_RANK[item_tlp] <= TLP_RANK[self.tlp_max]
@@ -910,6 +926,20 @@ class KermionMCPServer:
         if name == "verify_audit_ledger":
             ok, count, msg = self.store.verify_audit_chain()
             return self._ok({"verified": ok, "entries": count, "message": msg})
+
+        if name == "knowledge_lookup":
+            query = str(args.get("query", ""))
+            source = str(args["source"]) if args.get("source") else None
+            limit = int(args.get("limit", 5))
+            hits = self.knowledge.lookup(query, source=source, limit=limit)
+            return self._ok(
+                {
+                    "query": query,
+                    "source_filter": source,
+                    "count": len(hits),
+                    "hits": [h.to_dict() for h in hits],
+                }
+            )
 
         return self._err(f"Unknown tool: {name}")
 

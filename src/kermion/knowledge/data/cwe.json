@@ -1,0 +1,171 @@
+[
+  {
+    "id": "CWE-918",
+    "title": "Server-Side Request Forgery (SSRF)",
+    "category": "Network / Egress Security",
+    "summary": "The application fetches a remote URL supplied or influenced by untrusted input without validating resolved destination IPs at dial time, allowing access to internal services or cloud metadata (169.254.169.254).",
+    "detection_hints": [
+      "Audit outbound HTTP clients for unvalidated redirects (3xx -> metadata), DNS rebinding, and IPv6 transition bypasses (NAT64 64:ff9b::/96, 6to4 2002::/16, ::ffff:127.0.0.1, CGNAT 100.64.0.0/10)"
+    ],
+    "mitigations": [
+      "Validate resolved IPs inside a dial-time DialContext hook and re-validate every HTTP redirect hop",
+      "Route all agent/connector egress through a dedicated default-deny egress proxy"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/918.html"],
+    "tags": ["ssrf", "metadata", "nat64", "6to4", "cgnat", "dns-rebinding"]
+  },
+  {
+    "id": "CWE-78",
+    "title": "Improper Neutralization of Special Elements used in an OS Command (OS Command Injection)",
+    "category": "Injection",
+    "summary": "Untrusted input is concatenated into shell commands (e.g., subprocess(..., shell=True)), enabling arbitrary command execution.",
+    "detection_hints": [
+      "Scan Python/Go codebases via AST checks for shell=True, os.system, os.popen, or unquoted string interpolation into shell invocations"
+    ],
+    "mitigations": [
+      "Always pass explicit argument arrays (shell=False) and strictly validate inputs against allowlists"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/78.html"],
+    "tags": ["command-injection", "shell", "rce", "ast"]
+  },
+  {
+    "id": "CWE-79",
+    "title": "Improper Neutralization of Input During Web Page Generation (XSS)",
+    "category": "Web Security",
+    "summary": "Untrusted telemetry (e.g. WHOIS strings, IOC banners, scraped HTML) is interpolated into DOM HTML via innerHTML without escaping, enabling Stored XSS inside analyst consoles or exported HTML reports.",
+    "detection_hints": [
+      "Audit web UI templates and HTML exporters for innerHTML, document.write, or unescaped script-context JSON injection (</script>)"
+    ],
+    "mitigations": [
+      "Use textContent / DOM node construction exclusively, escape </script> sequences in embedded JSON, and enforce a strict Content-Security-Policy"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/79.html"],
+    "tags": ["xss", "stored-xss", "csp", "html-report", "web-console"]
+  },
+  {
+    "id": "CWE-22",
+    "title": "Improper Limitation of a Pathname to a Restricted Directory (Path Traversal / Zip-Slip)",
+    "category": "File System Security",
+    "summary": "Archive extraction or file-path handling allows '../' sequences, absolute paths, or symlinks to write or read files outside the intended directory.",
+    "detection_hints": [
+      "Inspect ZIP/TAR handlers for unvalidated member paths, symlinks, and duplicate entry names"
+    ],
+    "mitigations": [
+      "Verify archives strictly in-place without extracting to disk, rejecting '..', leading '/', backslashes, drive letters, and symlinks"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/22.html"],
+    "tags": ["path-traversal", "zip-slip", "archive", "evidence-bundle"]
+  },
+  {
+    "id": "CWE-400",
+    "title": "Uncontrolled Resource Consumption (Zip Bomb / Token Runaway)",
+    "category": "Availability / FinOps",
+    "summary": "Missing hard ceilings on archive expansion, graph hop depth, or autonomous LLM token budgets allow a single hostile artifact to exhaust disk, memory, or cloud spend.",
+    "detection_hints": [
+      "Enforce streaming decompressed byte caps during ZIP verification and hard max_hops / max_intents / max_cost_usd circuit breakers"
+    ],
+    "mitigations": [
+      "Cap archive size, entry count, and actual streamed decompressed bytes; enforce deterministic FinOps token and USD ceilings"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/400.html"],
+    "tags": ["zip-bomb", "dos", "finops", "budget"]
+  },
+  {
+    "id": "CWE-89",
+    "title": "Improper Neutralization of Special Elements used in an SQL Command (SQL Injection)",
+    "category": "Injection",
+    "summary": "Dynamic string concatenation builds SQL queries using untrusted indicators or identifiers.",
+    "detection_hints": [
+      "Audit all SQLite, DuckDB, and PostgreSQL queries for f-strings or '%' formatting inside execute() calls"
+    ],
+    "mitigations": [
+      "Use parameterized bound queries exclusively and strict identifier allowlists for table/column names"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/89.html"],
+    "tags": ["sqli", "database", "sqlite", "postgres"]
+  },
+  {
+    "id": "CWE-502",
+    "title": "Deserialization of Untrusted Data",
+    "category": "Code Execution",
+    "summary": "Loading untrusted pickle, YAML unsafe_load, or Java serialized streams results in arbitrary code execution.",
+    "detection_hints": [
+      "Audit code and third-party PoCs for pickle.loads, yaml.load without SafeLoader, marshal.loads, and torch.load(weights_only=False)"
+    ],
+    "mitigations": [
+      "Use JSON, Safetensors, or yaml.safe_load exclusively for untrusted data"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/502.html"],
+    "tags": ["deserialization", "pickle", "yaml", "rce"]
+  },
+  {
+    "id": "CWE-94",
+    "title": "Improper Control of Generation of Code (Code Injection / Obfuscated Eval)",
+    "category": "Code Execution",
+    "summary": "Malicious PoCs or scripts disguise dynamic execution via eval/exec/compile combined with base64, zlib, chr(), or string concatenation.",
+    "detection_hints": [
+      "Run static Python AST inspection resolving constant-folded strings, obfuscated builtins, and cross-function credential-read + network-egress flows"
+    ],
+    "mitigations": [
+      "Eliminate eval/exec on untrusted inputs and vet third-party security scripts with AST analyzers before execution"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/94.html"],
+    "tags": ["code-injection", "eval", "exec", "fake-poc", "ast"]
+  },
+  {
+    "id": "CWE-287",
+    "title": "Improper Authentication & Timing-Oracle Token Comparison",
+    "category": "Authentication",
+    "summary": "Weak authentication checks, missing auth on local control planes, or non-constant-time token string equality enable unauthorized access.",
+    "detection_hints": [
+      "Check API and proxy auth handlers for plain '==' secret comparison or 0.0.0.0 binds without auth"
+    ],
+    "mitigations": [
+      "Bind local control planes strictly to 127.0.0.1, require high-entropy bearer tokens, and compare with secrets.compare_digest / subtle.ConstantTimeCompare"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/287.html"],
+    "tags": ["authentication", "timing-attack", "constant-time", "bearer-token"]
+  },
+  {
+    "id": "CWE-74",
+    "title": "Improper Neutralization of Special Elements in Output Used by a Downstream Component (Prompt / Boundary Injection)",
+    "category": "Injection / AI Security",
+    "summary": "Untrusted external text contains control delimiters (such as spoofed closing tags or system role markers) that hijack downstream LLM instruction parsing.",
+    "detection_hints": [
+      "Test untrusted text pipelines with spoofed boundary tags, hidden bidi Unicode characters, and multi-language instruction overrides"
+    ],
+    "mitigations": [
+      "Strip attacker-supplied boundary tags, apply unique per-call cryptographic nonces to data envelopes, and gate tool execution in deterministic code"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/74.html"],
+    "tags": ["prompt-injection", "boundary-spoof", "nonce", "quarantine"]
+  },
+  {
+    "id": "CWE-798",
+    "title": "Use of Hard-coded Credentials",
+    "category": "Secrets Management",
+    "summary": "API keys, bearer tokens, or private keys are committed directly into config files, MCP definitions, or source repositories.",
+    "detection_hints": [
+      "Run automated plaintext secret linters on MCP configs and git diffs prior to every commit"
+    ],
+    "mitigations": [
+      "Reference secrets strictly via ${ENV_VAR} interpolation, exclude .env files in .gitignore, and rotate leaked tokens immediately"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/798.html"],
+    "tags": ["secrets", "api-keys", "mcp-linter", "credentials"]
+  },
+  {
+    "id": "CWE-362",
+    "title": "Concurrent Execution Using Shared Resource with Improper Synchronization (TOCTOU / DNS Rebinding)",
+    "category": "Concurrency / Network",
+    "summary": "Time-of-check to time-of-use (TOCTOU) races occur when an application validates a hostname via DNS upfront, then allows a second DNS lookup at TCP connect time to resolve to 169.254.169.254 or 127.0.0.1.",
+    "detection_hints": [
+      "Audit network clients where URL validation and TCP connection use separate DNS resolution steps"
+    ],
+    "mitigations": [
+      "Resolve DNS once inside a custom DialContext, validate every returned IP, and dial the validated literal IP directly"
+    ],
+    "references": ["https://cwe.mitre.org/data/definitions/362.html"],
+    "tags": ["toctou", "dns-rebinding", "dialcontext", "go-proxy", "ssrf"]
+  }
+]

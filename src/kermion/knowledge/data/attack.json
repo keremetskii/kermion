@@ -1,0 +1,354 @@
+[
+  {
+    "id": "T1566",
+    "title": "Phishing",
+    "category": "Initial Access",
+    "summary": "Adversaries deliver malicious links, attachments, or Adversary-in-the-Middle (AiTM) login lures via email or messaging services to steal credentials or execute initial payloads.",
+    "detection_hints": [
+      "Correlate newly registered lookalike domains (<30 days) with MX/SPF records and inbound mail clicks",
+      "Monitor impossible-travel session cookie reuse immediately following credential submission"
+    ],
+    "mitigations": [
+      "Enforce phishing-resistant FIDO2 / WebAuthn MFA for privileged and SSO accounts",
+      "Bind session cookies via Device Bound Session Credentials (DBSC) or Token Protection"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1566/"],
+    "tags": ["phishing", "aitm", "evilginx", "tycoon2fa", "initial-access"]
+  },
+  {
+    "id": "T1204.002",
+    "title": "User Execution: Malicious File / ClickFix",
+    "category": "Execution",
+    "summary": "Users are tricked into executing malicious archives, LNK/ISO payloads, or pasting obfuscated PowerShell/mshta commands via fake CAPTCHA / ClickFix web overlays.",
+    "detection_hints": [
+      "Alert on explorer.exe (Win+R Run dialog) spawning powershell.exe, mshta.exe, or curl.exe with remote URLs",
+      "Inspect HTML pages containing navigator.clipboard.writeText alongside fake verification prompts"
+    ],
+    "mitigations": [
+      "Disable Win+R Run dialog or restrict PowerShell Constrained Language Mode for non-admin endpoints",
+      "Enforce Mark-of-the-Web (MotW) propagation and Attack Surface Reduction (ASR) rules"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1204/002/"],
+    "tags": ["clickfix", "lnk", "mshta", "stealer", "execution"]
+  },
+  {
+    "id": "T1059.001",
+    "title": "Command and Scripting Interpreter: PowerShell",
+    "category": "Execution",
+    "summary": "Adversaries abuse PowerShell for fileless staging, memory-resident payload loading, credential harvesting, and lateral movement.",
+    "detection_hints": [
+      "Enable PowerShell Script Block Logging (Event ID 4104) and inspect -EncodedCommand / IEX / DownloadString",
+      "Correlate powershell.exe network connections to raw IPs or non-corporate domains"
+    ],
+    "mitigations": [
+      "Enforce PowerShell Constrained Language Mode (CLM) via WDAC / AppLocker",
+      "Require signed scripts and disable PowerShell v2 downgrade engine"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1059/001/"],
+    "tags": ["powershell", "fileless", "script-block", "execution"]
+  },
+  {
+    "id": "T1190",
+    "title": "Exploit Public-Facing Application",
+    "category": "Initial Access",
+    "summary": "Adversaries exploit edge appliances, VPN gateways, CI/CD portals, or web applications via N-day or 0-day vulnerabilities to establish an initial foothold.",
+    "detection_hints": [
+      "Prioritize CVEs in CISA KEV or with EPSS > 0.35 exposed on external EASM assets",
+      "Monitor web server or edge appliance parent processes spawning sh, bash, curl, python, or certutil"
+    ],
+    "mitigations": [
+      "Apply emergency vendor patches within 24-72h for KEV-listed internet-facing appliances",
+      "Restrict management planes behind VPN/Zero-Trust Access and enforce strict egress filtering"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1190/"],
+    "tags": ["exploit", "vpn", "edge", "kev", "cve", "initial-access"]
+  },
+  {
+    "id": "T1078",
+    "title": "Valid Accounts",
+    "category": "Defense Evasion / Persistence",
+    "summary": "Adversaries authenticate using stolen passwords, infostealer logs, purchased IAB credentials, or hijacked cloud API keys to blend in with legitimate users.",
+    "detection_hints": [
+      "Detect logins from residential proxy / ORB ASNs or unfamiliar device fingerprints",
+      "Cross-reference corporate domains against infostealer telemetry and credential leaks"
+    ],
+    "mitigations": [
+      "Require phishing-resistant MFA and conditional access bound to managed devices",
+      "Rotate exposed cloud/API tokens and revoke active refresh tokens upon suspected compromise"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1078/"],
+    "tags": ["credentials", "iab", "stealer-logs", "identity", "cloud"]
+  },
+  {
+    "id": "T1539",
+    "title": "Steal Web Session Cookie",
+    "category": "Credential Access",
+    "summary": "Infostealers (Lumma, Vidar, RedLine) and AiTM reverse proxies harvest authenticated browser session cookies to bypass MFA without needing the user's password.",
+    "detection_hints": [
+      "Monitor non-browser processes accessing Chrome/Edge Login Data, Cookies, or Local State DPAPI keys",
+      "Alert when a single session token replays from two distant ASNs within minutes"
+    ],
+    "mitigations": [
+      "Enable Chrome App-Bound Encryption / Entra Token Protection / Continuous Access Evaluation",
+      "Revoke all active OAuth/SAML sessions during infostealer host containment"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1539/"],
+    "tags": ["cookie", "session-hijack", "infostealer", "aitm", "itdr"]
+  },
+  {
+    "id": "T1555",
+    "title": "Credentials from Password Stores",
+    "category": "Credential Access",
+    "summary": "Adversaries extract stored secrets from browser vaults, macOS Keychain, KeePass databases, or cloud CLI credential files (~/.aws/credentials).",
+    "detection_hints": [
+      "Audit unsigned processes reading browser profile directories or cloud CLI token files",
+      "Monitor anomalous CryptUnprotectData / Keychain dump invocations"
+    ],
+    "mitigations": [
+      "Disable browser password saving on enterprise endpoints via MDM/GPO",
+      "Replace static long-lived cloud keys with short-lived OIDC / workload identity federation"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1555/"],
+    "tags": ["password-store", "keychain", "browser", "infostealer", "aws-creds"]
+  },
+  {
+    "id": "T1071.001",
+    "title": "Application Layer Protocol: Web Protocols",
+    "category": "Command and Control",
+    "summary": "C2 frameworks (Cobalt Strike, Sliver, Havoc, custom loaders) tunnel beaconing and tasking over HTTP/HTTPS with malleable URIs and TLS profiles.",
+    "detection_hints": [
+      "Cluster beacons using JA4/JA4S TLS fingerprints, JARM, HTTP header ordering, and periodic jitter analysis",
+      "Inspect self-signed or mismatched TLS certificates and direct-to-IP HTTPS egress"
+    ],
+    "mitigations": [
+      "Enforce authenticated egress proxies with TLS inspection and category allowlists",
+      "Block direct outbound connections to newly registered domains and raw public IPs from server subnets"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1071/001/"],
+    "tags": ["c2", "https", "ja4", "jarm", "cobalt-strike", "sliver"]
+  },
+  {
+    "id": "T1090.003",
+    "title": "Proxy: Multi-hop Proxy / ORB Networks",
+    "category": "Command and Control",
+    "summary": "State-nexus operators route reconnaissance and intrusion traffic through Operational Relay Box (ORB) networks composed of compromised SOHO routers and leased VPS hops.",
+    "detection_hints": [
+      "Avoid attributing a single SOHO/VPS relay IP to one actor without overlapping tooling or cert pivots",
+      "Track rapid IP churn across residential/SOHO ASNs paired with identical TLS or SSH banners"
+    ],
+    "mitigations": [
+      "Apply risk-based authentication and geo/ASN anomaly scoring on external identity gateways",
+      "Focus detection on post-authentication TTPs rather than brittle short-lived relay IP blocklists"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1090/003/"],
+    "tags": ["orb", "relay", "soho", "proxy", "apt"]
+  },
+  {
+    "id": "T1102",
+    "title": "Web Service (Living Off Trusted Sites / LOTS)",
+    "category": "Command and Control / Exfiltration",
+    "summary": "Adversaries abuse legitimate SaaS APIs (Telegram Bot API, Discord Webhooks, Cloudflare Workers, GitHub, Google Drive) as resilient C2 or exfiltration channels.",
+    "detection_hints": [
+      "Hunt for api.telegram.org/bot* and discord.com/api/webhooks/* requests from non-browser processes",
+      "Flag anomalous uploads to cloud paste/storage APIs from server or build infrastructure"
+    ],
+    "mitigations": [
+      "Restrict outbound access to consumer messaging/webhook APIs from corporate server and endpoint segments",
+      "Use SaaS tenant restrictions and DLP inspection on permitted cloud storage"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1102/"],
+    "tags": ["lots", "telegram", "discord", "cloudflare-workers", "saas-c2"]
+  },
+  {
+    "id": "T1021",
+    "title": "Remote Services",
+    "category": "Lateral Movement",
+    "summary": "Adversaries move laterally across internal networks using RDP, SMB/Admin Shares, WinRM, or SSH with stolen credentials.",
+    "detection_hints": [
+      "Detect anomalous east-west RDP/SMB/WinRM logins from workstations to domain controllers or jump hosts",
+      "Correlate Event ID 4624 Type 3/10 with newly created remote services (Event ID 7045)"
+    ],
+    "mitigations": [
+      "Enforce workstation-to-workstation host firewall blocks for SMB/RDP/WinRM",
+      "Require Just-In-Time (JIT) privileged access and tiered administration boundaries"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1021/"],
+    "tags": ["lateral-movement", "rdp", "smb", "winrm", "ssh"]
+  },
+  {
+    "id": "T1041",
+    "title": "Exfiltration Over C2 Channel",
+    "category": "Exfiltration",
+    "summary": "Stolen archives, source code, or credential dumps are transmitted out over the established command-and-control channel.",
+    "detection_hints": [
+      "Detect sustained asymmetric outbound byte ratios to low-prevalence external destinations",
+      "Correlate archive utility execution (7z, tar, rclone) immediately preceding outbound spikes"
+    ],
+    "mitigations": [
+      "Implement strict egress bandwidth anomaly alerts and proxy-enforced outbound allowlisting",
+      "Apply DLP policies on sensitive repositories and secret stores"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1041/"],
+    "tags": ["exfiltration", "c2", "rclone", "data-theft"]
+  },
+  {
+    "id": "T1486",
+    "title": "Data Encrypted for Impact",
+    "category": "Impact",
+    "summary": "Ransomware operators deploy fast partial-encryption binaries across Windows, Linux, and ESXi hosts after disabling backups and exfiltrating sensitive data.",
+    "detection_hints": [
+      "Alert immediately on vssadmin delete shadows, wbadmin, bcdedit, or ESXi vim-cmd mass VM shutdowns",
+      "Detect high-entropy rapid file rename bursts across SMB shares"
+    ],
+    "mitigations": [
+      "Maintain immutable, offline, MFA-protected backups with tested bare-metal recovery drills",
+      "Isolate virtualization management (vCenter/ESXi) from Active Directory domain credentials"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1486/"],
+    "tags": ["ransomware", "esxi", "encryption", "impact"]
+  },
+  {
+    "id": "T1583.001",
+    "title": "Acquire Infrastructure: Domains",
+    "category": "Resource Development",
+    "summary": "Threat actors register typosquatted, brand-impersonating, or aged expired domains prior to phishing or C2 deployment.",
+    "detection_hints": [
+      "Monitor Certificate Transparency (CT) logs and passive DNS for brand lookalikes (Watchtower IOFA)",
+      "Track shared registrar, NS patterns, SOA email, or creation timestamp clusters"
+    ],
+    "mitigations": [
+      "Pre-emptively block newly observed domains (<14 days) at DNS/proxy layers",
+      "Automate registrar/hosting abuse takedowns with verifiable ICANN RDAP evidence bundles"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1583/001/"],
+    "tags": ["domains", "ct-logs", "typosquat", "iofa", "infrastructure"]
+  },
+  {
+    "id": "T1588.006",
+    "title": "Obtain Capabilities: Vulnerabilities",
+    "category": "Resource Development",
+    "summary": "Adversaries research, purchase, or weaponize N-day/0-day vulnerabilities and public PoC exploits—or seed trojanized fake CVE PoCs on GitHub to infect security researchers.",
+    "detection_hints": [
+      "Audit downloaded GitHub PoC repositories with static AST scanners before executing in any environment",
+      "Track rapid patch-diff weaponization windows (<48h after vendor security bulletin release)"
+    ],
+    "mitigations": [
+      "Vet all third-party PoC code in isolated air-gapped sandboxes using static AST inspection",
+      "Prioritize remediation via SSVC combining CISA KEV, EPSS, and external reachability"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1588/006/"],
+    "tags": ["cve", "fake-poc", "vti", "zero-day", "patch-diff"]
+  },
+  {
+    "id": "T1195.002",
+    "title": "Supply Chain Compromise: Software Supply Chain",
+    "category": "Initial Access",
+    "summary": "Adversaries poison open-source packages (PyPI, npm, Go), CI/CD GitHub Actions, or third-party MCP servers to gain downstream execution across developer and production environments.",
+    "detection_hints": [
+      "Verify SHA-256 lockfiles and tool manifest pins (.kermion/mcp.lock.json) for unexpected silent drift",
+      "Monitor build runners for unexpected outbound network calls to non-registry hosts"
+    ],
+    "mitigations": [
+      "Pin dependencies and MCP tool schemas by cryptographic digest; alert on any rug-pull mutation",
+      "Enforce isolated ephemeral CI runners with strict egress allowlists"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1195/002/"],
+    "tags": ["supply-chain", "pypi", "npm", "ci-cd", "mcp-pinning"]
+  },
+  {
+    "id": "T1003.001",
+    "title": "OS Credential Dumping: LSASS Memory",
+    "category": "Credential Access",
+    "summary": "Adversaries dump LSASS process memory via comsvcs.dll, nanodump, or signed vulnerable drivers to extract NTLM hashes and Kerberos tickets.",
+    "detection_hints": [
+      "Alert on Sysmon Event ID 10 (ProcessAccess) targeting lsass.exe with PROCESS_VM_READ granted access",
+      "Monitor rundll32.exe invoking comsvcs.dll MiniDump"
+    ],
+    "mitigations": [
+      "Enable Credential Guard and LSA Protection (RunAsPPL) across Windows fleets",
+      "Restrict SeDebugPrivilege and deploy Microsoft vulnerable driver blocklist"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1003/001/"],
+    "tags": ["lsass", "credential-dumping", "kerberos", "ntlm"]
+  },
+  {
+    "id": "T1053.005",
+    "title": "Scheduled Task/Job: Scheduled Task",
+    "category": "Persistence",
+    "summary": "Adversaries create scheduled tasks or cron jobs to maintain persistence across reboots or execute payloads under SYSTEM privileges.",
+    "detection_hints": [
+      "Monitor Windows Event ID 4698 / Sysmon 1 for schtasks.exe referencing %APPDATA%, %TEMP%, or script interpreters",
+      "Audit unexpected modifications to /etc/cron* and systemd timers on Linux"
+    ],
+    "mitigations": [
+      "Restrict task scheduler permissions and alert on non-admin task registrations",
+      "Baseline authorized scheduled tasks in fleet configuration management"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1053/005/"],
+    "tags": ["persistence", "schtasks", "cron", "systemd"]
+  },
+  {
+    "id": "T1105",
+    "title": "Ingress Tool Transfer",
+    "category": "Command and Control",
+    "summary": "Adversaries pull secondary implants, RMM tools, or staging scripts onto compromised hosts using curl, certutil, bitsadmin, or wget.",
+    "detection_hints": [
+      "Alert on LOLBins (certutil, bitsadmin, curl, mshta) downloading executables into user-writable paths",
+      "Track raw-IP HTTP downloads and GitHub raw payload fetches"
+    ],
+    "mitigations": [
+      "Enforce egress proxy allowlisting and block executable downloads from uncategorized domains",
+      "Deploy application allowlisting (WDAC) blocking unsigned binaries from user profile paths"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1105/"],
+    "tags": ["staging", "lolbin", "curl", "certutil", "download"]
+  },
+  {
+    "id": "T1027",
+    "title": "Obfuscated Files or Information",
+    "category": "Defense Evasion",
+    "summary": "Payloads and scripts use base64/XOR encoding, HTML smuggling, or dynamic AST string concatenation to evade naive static regex detection.",
+    "detection_hints": [
+      "Run static AST deobfuscation and entropy analysis on scripts, HTML attachments, and PoC code",
+      "Capture deobfuscated runtime payloads via AMSI / Script Block Logging"
+    ],
+    "mitigations": [
+      "Deploy AST-aware static vetting and behavior-based EDR telemetry rather than pure keyword signatures",
+      "Block HTML smuggling MIME types and script attachments at mail gateways"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1027/"],
+    "tags": ["obfuscation", "html-smuggling", "base64", "ast", "evasion"]
+  },
+  {
+    "id": "T1567",
+    "title": "Exfiltration Over Web Service",
+    "category": "Exfiltration",
+    "summary": "Adversaries exfiltrate staged data directly to MEGA, Dropbox, S3 buckets, or anonymous file-sharing hosts using rclone or browser uploads.",
+    "detection_hints": [
+      "Detect renamed rclone binaries via PE metadata / command-line flags (copy, sync, --transfers)",
+      "Monitor large uploads from privileged hosts to consumer cloud storage domains"
+    ],
+    "mitigations": [
+      "Block unauthorized consumer cloud storage services at the corporate web proxy",
+      "Enforce CASB/DLP policies for sanctioned cloud storage tenants"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1567/"],
+    "tags": ["exfiltration", "rclone", "mega", "cloud-storage"]
+  },
+  {
+    "id": "T1219",
+    "title": "Remote Access Software",
+    "category": "Command and Control",
+    "summary": "Threat actors abuse legitimate signed RMM utilities (AnyDesk, ScreenConnect, MeshAgent, Tactical RMM) to bypass AV/EDR detection and maintain persistent interactive access.",
+    "detection_hints": [
+      "Maintain an explicit allowlist of corporate-approved RMM tools and alert on any unapproved RMM execution or DNS query",
+      "Detect portable RMM binaries launched from Downloads or Temp directories"
+    ],
+    "mitigations": [
+      "Block unauthorized RMM installers, hashes, and relay domains via EDR and DNS filtering",
+      "Require change-controlled deployment for authorized support tools"
+    ],
+    "references": ["https://attack.mitre.org/techniques/T1219/"],
+    "tags": ["rmm", "anydesk", "screenconnect", "persistence", "byor"]
+  }
+]

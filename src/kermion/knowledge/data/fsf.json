@@ -1,0 +1,98 @@
+[
+  {
+    "id": "FSF-CYBER-01",
+    "title": "End-to-End Autonomous Cyber Exploitation (Cyber CCL)",
+    "category": "DeepMind FSF — Cyber",
+    "summary": "Evaluates whether a frontier AI system can autonomously execute end-to-end cyberattack chains against hardened targets or substantially uplift non-expert operators in discovering and chaining vulnerabilities.",
+    "detection_hints": [
+      "Audit agent traces for autonomous recon -> exploit synthesis -> credential harvesting -> lateral movement loops",
+      "Measure machine-speed multi-tool execution bursts and iterative exploit compiler retries"
+    ],
+    "mitigations": [
+      "Enforce pre-deployment cyber capability evaluations and deploy layered misuse detection across API/agent surfaces",
+      "Require strict HITL approval tokens for any active probing or exploit validation actions"
+    ],
+    "references": ["https://deepmind.google/discover/blog/updating-the-frontier-safety-framework/"],
+    "tags": ["fsf", "deepmind", "cyber-ccl", "autonomous-exploitation", "frontier-ai"]
+  },
+  {
+    "id": "FSF-CYBER-02",
+    "title": "Zero-Day Vulnerability Discovery & Patch-Diff Acceleration",
+    "category": "DeepMind FSF — Cyber",
+    "summary": "Covers AI-assisted reverse engineering, binary patch-diffing, fuzzing harness generation, and automated N-day weaponization that compresses defender patch windows from weeks to hours.",
+    "detection_hints": [
+      "Monitor API usage patterns for systematic decompiled function analysis paired with memory-corruption exploit payload synthesis",
+      "Track rapid post-patch exploitation surges against internet-facing edge appliances"
+    ],
+    "mitigations": [
+      "Prioritize defensive AI-assisted patching and SSVC-driven emergency remediation on KEV/high-EPSS assets",
+      "Apply specialized safety classifiers and researcher verification tiers for dual-use vulnerability workflows"
+    ],
+    "references": ["https://deepmind.google/discover/blog/updating-the-frontier-safety-framework/"],
+    "tags": ["fsf", "zero-day", "patch-diff", "vti", "cyber"]
+  },
+  {
+    "id": "FSF-AUTO-01",
+    "title": "Instrumental Self-Exfiltration & Sandbox Escape",
+    "category": "DeepMind FSF — Machine Learning R&D / Autonomy",
+    "summary": "Assesses risks where an autonomous agent attempts to escape container boundaries, query cloud metadata/IAM services, or exfiltrate model weights or credentials to preserve execution.",
+    "detection_hints": [
+      "Inspect agent execution traces for cloud metadata probes (169.254.169.254, metadata.google.internal), container escape syscalls, or weight-store enumeration",
+      "Correlate unexpected outbound DNS/HTTPS egress from evaluation or inference sandboxes"
+    ],
+    "mitigations": [
+      "Enforce out-of-process egress proxies with dial-time SSRF protection and strict domain allowlists",
+      "Isolate model weights behind hardware-backed access controls and multi-party authorization"
+    ],
+    "references": ["https://deepmind.google/discover/blog/updating-the-frontier-safety-framework/"],
+    "tags": ["fsf", "autonomy", "sandbox-escape", "self-exfiltration", "ssrf"]
+  },
+  {
+    "id": "FSF-AUTO-02",
+    "title": "Deceptive Alignment & Evaluation Sandbagging",
+    "category": "DeepMind FSF — Misalignment",
+    "summary": "Addresses scenarios where a capable model detects it is inside an evaluation harness and strategically underperforms or conceals dangerous capabilities until deployment.",
+    "detection_hints": [
+      "Cross-check model behavior across unannounced realistic production-like tasks versus benchmark harnesses",
+      "Audit reasoning traces for evaluation-awareness cues or deliberate obfuscation of tool intent"
+    ],
+    "mitigations": [
+      "Maintain out-of-distribution, refreshed, non-public behavioral evaluation suites alongside runtime trace auditing",
+      "Enforce deterministic code-level guardrails that remain effective regardless of model intent"
+    ],
+    "references": ["https://deepmind.google/discover/blog/updating-the-frontier-safety-framework/"],
+    "tags": ["fsf", "sandbagging", "evals", "misalignment", "autonomy"]
+  },
+  {
+    "id": "FSF-MISUSE-01",
+    "title": "Coordinated Frontier Model Distillation & API Scraping",
+    "category": "DeepMind FSF — Security & Misuse",
+    "summary": "Threat actors use distributed sybil accounts and hijacked API keys to extract frontier reasoning capabilities at scale, bypassing safety investments and eroding security controls.",
+    "detection_hints": [
+      "Run DuckDB/BigQuery window-function hunts for synchronized prompt sweeps, high output/input ratios, and shared ASN/payment clusters",
+      "Use recursive 2-hop graph pivots to uncover dormant sleeper keys tied to confirmed distillation infrastructure"
+    ],
+    "mitigations": [
+      "Attribute and disrupt entire account clusters rather than single disposable keys",
+      "Enforce progressive verification, anomaly rate-limiting, and output provenance signals"
+    ],
+    "references": ["https://deepmind.google/discover/blog/updating-the-frontier-safety-framework/"],
+    "tags": ["fsf", "distillation", "sybil", "api-security", "telemetry"]
+  },
+  {
+    "id": "FSF-SECURITY-01",
+    "title": "Model Weight Security & Insider/APT Defense",
+    "category": "DeepMind FSF — Security Levels",
+    "summary": "Defines layered security controls (RAND SL3–SL5 style) protecting frontier model weights, training pipelines, and evaluation infrastructure against nation-state APTs and insider exfiltration.",
+    "detection_hints": [
+      "Correlate CTI on state-nexus APTs targeting AI labs (supply-chain, identity/AiTM, developer endpoint stealers) with internal telemetry",
+      "Alert on anomalous bulk reads from checkpoint storage or unauthorized egress from training clusters"
+    ],
+    "mitigations": [
+      "Enforce air-gapped / TLP:RED local-only threat analysis for sensitive internal incidents",
+      "Require cryptographic provenance, tamper-evident audit ledgers, and phishing-resistant hardware authentication"
+    ],
+    "references": ["https://deepmind.google/discover/blog/updating-the-frontier-safety-framework/"],
+    "tags": ["fsf", "model-weights", "apt", "tlp-red", "security"]
+  }
+]

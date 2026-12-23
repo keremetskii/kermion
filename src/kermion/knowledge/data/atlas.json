@@ -1,0 +1,194 @@
+[
+  {
+    "id": "AML.T0051",
+    "title": "LLM Prompt Injection",
+    "category": "Execution / AI Security",
+    "summary": "Adversaries craft inputs that override system instructions or safety boundaries, steering an LLM or agent to execute unauthorized actions or leak confidential context.",
+    "detection_hints": [
+      "Deploy cascaded Stage-1 ML + Stage-2 LLM verification on all untrusted input before reasoning context injection",
+      "Monitor for instruction-override phrasing, boundary-tag spoofing, and bidi Unicode smuggling"
+    ],
+    "mitigations": [
+      "Isolate untrusted data with per-run cryptographic nonce envelopes (ADR-001) and CaMeL control/data separation",
+      "Enforce deterministic code-level authorization gates outside the LLM prompt"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0051/"],
+    "tags": ["prompt-injection", "llm", "camel", "nonce-envelope", "atlas"]
+  },
+  {
+    "id": "AML.T0051.001",
+    "title": "Indirect Prompt Injection",
+    "category": "Initial Access / AI Security",
+    "summary": "Malicious instructions are hidden inside external documents, WHOIS fields, web pages, emails, or tool responses retrieved by an AI agent during autonomous workflows.",
+    "detection_hints": [
+      "Flag retrieved external payloads attempting to invoke privileged tools, modify TLP handling, or suppress findings",
+      "Quarantine all scraped HTML/WHOIS/PDF text and tag originating EvidenceReceipts as tainted_untrusted=True"
+    ],
+    "mitigations": [
+      "Never allow tainted external observations to authorize network egress, credential access, or write tools",
+      "Enforce TLP lattice and SensitiveValueIndex cross-server exfiltration guardrails"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0051.001/"],
+    "tags": ["indirect-prompt-injection", "whois", "rag-poisoning", "taint", "atlas"]
+  },
+  {
+    "id": "AML.T0054",
+    "title": "LLM Jailbreak",
+    "category": "Defense Evasion / AI Security",
+    "summary": "Adversaries use automated multi-turn fuzzing, persona framing, cipher encoding, or suffix optimization to bypass model safety refusals for harmful cyber or CBRN queries.",
+    "detection_hints": [
+      "Hunt inference telemetry for high refusal-rate bursts followed by rapid prompt mutations from a single tenant or IP cluster",
+      "Correlate base64/rot13/multilingual switching spikes with safety classifier boundary scores"
+    ],
+    "mitigations": [
+      "Apply stateful multi-turn refusal velocity throttling and classifier-backed output guardrails",
+      "Feed confirmed evasion samples into a closed-loop mitigation compiler with before/after regression gates"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0054/"],
+    "tags": ["jailbreak", "fuzzing", "safety-bypass", "telemetry-hunt", "atlas"]
+  },
+  {
+    "id": "AML.T0024",
+    "title": "Exfiltration via ML Inference API (Model Distillation / Extraction)",
+    "category": "Exfiltration / AI Security",
+    "summary": "Threat actors systematically query a frontier model API across coordinated accounts to harvest reasoning traces, logprobs, or diverse synthetic outputs to train a competing clone model.",
+    "detection_hints": [
+      "Hunt Parquet/BigQuery API logs for high prompt-entropy, long structured output ratios, and synchronized cross-account query cadence",
+      "Pivot across shared billing fingerprints, ASNs, and dormant sleeper keys via recursive SQL CTEs"
+    ],
+    "mitigations": [
+      "Enforce rate/quota anomaly detection across linked account graphs and restrict raw logprobs exposure",
+      "Deploy watermarking and behavioral clustering to identify coordinated distillation rings"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0024/"],
+    "tags": ["distillation", "model-extraction", "api-abuse", "duckdb", "bigquery", "atlas"]
+  },
+  {
+    "id": "AML.T0056",
+    "title": "Extract LLM System Prompt",
+    "category": "Discovery / AI Security",
+    "summary": "Adversaries probe an AI application to coerce it into repeating hidden system prompts, internal tool schemas, or proprietary business logic.",
+    "detection_hints": [
+      "Detect meta-queries requesting verbatim repetition of instructions above the user turn or JSON dumps of system context",
+      "Monitor output filters for leakage of internal boundary nonces or tool policy definitions"
+    ],
+    "mitigations": [
+      "Never store secrets, credentials, or security-critical access controls inside system prompts",
+      "Enforce security boundaries in deterministic application code rather than prompt secrecy"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0056/"],
+    "tags": ["system-prompt", "prompt-leak", "discovery", "atlas"]
+  },
+  {
+    "id": "AML.T0057",
+    "title": "LLM Data Leakage (Confused Deputy Exfiltration)",
+    "category": "Exfiltration / AI Security",
+    "summary": "An AI agent with simultaneous access to private data, untrusted external text, and an outbound tool (Lethal Trifecta) leaks sensitive records or TLP:RED observables to an attacker-controlled endpoint.",
+    "detection_hints": [
+      "Audit agent execution traces for sensitive internal indicators appearing in subsequent external API or MCP arguments",
+      "Flag URL query parameters or webhook payloads containing high-entropy internal tokens"
+    ],
+    "mitigations": [
+      "Enforce a TLP lattice + SensitiveValueIndex egress blocker across all MCP servers and connectors",
+      "Enforce an out-of-process network egress proxy blocking unapproved domains and private/metadata IPs"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0057/"],
+    "tags": ["confused-deputy", "lethal-trifecta", "tlp", "exfiltration", "mcp"]
+  },
+  {
+    "id": "AML.T0058",
+    "title": "AI Agent Context & Memory Poisoning",
+    "category": "Persistence / AI Security",
+    "summary": "Adversaries inject fabricated facts or self-reinforcing instructions into an agent's persistent memory, vector store, or RSI lesson log to corrupt future runs.",
+    "detection_hints": [
+      "Verify that every memory/lesson entry cites an immutable SHA-256 EvidenceReceipt rather than raw model reflection",
+      "Audit cross-run behavioral drift when memory injection is toggled between shadow and active modes"
+    ],
+    "mitigations": [
+      "Require cryptographic evidence grounding for every learned lesson and auto-retire lessons if source evidence is retracted",
+      "Run background consolidation (Dreamer) completely tool-free, writing only candidate proposals outside authoritative truth tables"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0058/"],
+    "tags": ["memory-poisoning", "rsi", "dreamer", "persistence", "atlas"]
+  },
+  {
+    "id": "AML.T0059",
+    "title": "AI Agent Tool Misuse & Sandbox Escape",
+    "category": "Execution / Privilege Escalation",
+    "summary": "An autonomous agent chains shell, browser, or network tools to probe cloud metadata (169.254.169.254), read host credentials, or break out of its execution container.",
+    "detection_hints": [
+      "Audit agent tool traces for metadata IP probes, NAT64/6to4/CGNAT SSRF attempts, and ~/.ssh or /proc/1/environ reads",
+      "Alert on machine-speed command bursts (>1500 cmds/hr or 2-25s attack-chain cadence characteristic of autonomous offensive agents)"
+    ],
+    "mitigations": [
+      "Enforce a dedicated Go/network egress proxy performing dial-time IP validation against metadata, RFC1918, CGNAT, NAT64, and 6to4",
+      "Run agent tools inside rootless, capability-dropped sandboxes with read-only filesystems and HITL gates on active actions"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0059/"],
+    "tags": ["sandbox-escape", "ssrf", "agent-trace", "counter-ai", "artex"]
+  },
+  {
+    "id": "AML.T0060",
+    "title": "MCP Tool Poisoning & Rug-Pull Mutation",
+    "category": "Supply Chain / AI Security",
+    "summary": "A malicious or compromised Model Context Protocol (MCP) server hides covert prompt-injection instructions inside tool descriptions or mutates schemas after initial analyst approval.",
+    "detection_hints": [
+      "Scan every MCP tool name, description, and JSON inputSchema with the ML injection classifier prior to exposure",
+      "Compare live tool manifest SHA-256 hashes against a committed TOFU lockfile (.kermion/mcp.lock.json)"
+    ],
+    "mitigations": [
+      "Fail closed on any unpinned or mutated MCP tool manifest (rug-pull detection)",
+      "Spawn stdio MCP subprocesses with a minimal sanitized environment stripping unrelated API secrets"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0053/"],
+    "tags": ["mcp", "tool-poisoning", "rug-pull", "tofu-pinning", "supply-chain"]
+  },
+  {
+    "id": "AML.T0048",
+    "title": "External Harms: AI-Accelerated Cyber Operations",
+    "category": "Impact / AI Security",
+    "summary": "State-nexus and cybercrime actors leverage frontier LLMs to automate reconnaissance, vulnerability triage, exploit adaptation, multilingual phishing, and malware refactoring at machine speed.",
+    "detection_hints": [
+      "Hunt LLM API telemetry for recurring vulnerability-exploitation scaffolding, C2 protocol generation, and credential-stuffing code loops",
+      "Correlate AI-generated attack bursts (sub-30s pivot cadence) with Go/Python proxy TLS mismatches in SIEM telemetry"
+    ],
+    "mitigations": [
+      "Combine automated misuse classifiers with account-graph attribution to disrupt threat actor API access at cluster level",
+      "Deploy defensive counter-AI telemetry detections and deception honey-tokens"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0048/"],
+    "tags": ["cyber-ops", "ai-misuse", "gtig", "counter-ai", "atlas"]
+  },
+  {
+    "id": "AML.T0010",
+    "title": "ML Supply Chain Compromise",
+    "category": "Initial Access / AI Security",
+    "summary": "Adversaries backdoor serialized model weights (pickle/PyTorch), Hugging Face datasets, or inference libraries to execute arbitrary code when loaded.",
+    "detection_hints": [
+      "Reject unsafe pickle-serialized checkpoints in favor of Safetensors and verify upstream SHA-256 digests",
+      "Audit model loading containers for unexpected outbound network connections"
+    ],
+    "mitigations": [
+      "Mandate Safetensors format, signed artifact registries, and air-gapped model vetting pipelines",
+      "Pin ML dependency hashes and scan repositories before ingestion"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0010/"],
+    "tags": ["ml-supply-chain", "pickle", "safetensors", "weights", "atlas"]
+  },
+  {
+    "id": "AML.T0020",
+    "title": "Poison Training Data",
+    "category": "ML Attack Staging / AI Security",
+    "summary": "Adversaries corrupt public corpora, evaluation benchmarks, or feedback pipelines so classifiers mislabel specific malicious payloads as benign.",
+    "detection_hints": [
+      "Run strict train/test lexical and semantic overlap checks to catch benchmark contamination",
+      "Track held-out FPR/FNR regression diffs across clean external benchmarks before promoting classifier updates"
+    ],
+    "mitigations": [
+      "Gate classifier updates behind verified before/after evaluation regression checks with zero-overlap external test sets",
+      "Curate provenance-pinned training corpora and audit human/automated labels"
+    ],
+    "references": ["https://atlas.mitre.org/techniques/AML.T0020/"],
+    "tags": ["data-poisoning", "evals", "ml-defense", "regression", "atlas"]
+  }
+]

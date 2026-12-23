@@ -945,5 +945,50 @@ def verify_bundle_cmd(zip_path: str, expected_sha256: str | None, json_out: bool
         raise SystemExit(1)
 
 
+@main.command("knowledge")
+@click.argument("query", required=False, default="")
+@click.option("--source", type=click.Choice(["attack", "atlas", "fsf", "cwe"]), default=None, help="Filter to a single embedded knowledge pack.")
+@click.option("--limit", default=8, show_default=True, help="Maximum matching entries to display.")
+@click.option("--verify", "verify_only", is_flag=True, help="Verify SHA-256 provenance of all embedded knowledge files.")
+@click.option("--json-out", is_flag=True, help="Output results as JSON.")
+def knowledge_cmd(query: str, source: str | None, limit: int, verify_only: bool, json_out: bool) -> None:
+    """Offline 0ms lookup across embedded MITRE ATT&CK, MITRE ATLAS, DeepMind FSF, and CWE packs."""
+    import json as _json
+
+    from .knowledge import KnowledgePack
+
+    pack = KnowledgePack()
+    if verify_only or not query.strip():
+        stats = pack.stats()
+        if json_out:
+            click.echo(_json.dumps(stats, indent=2))
+        else:
+            status = "VERIFIED" if stats["integrity_verified"] else "FAILED"
+            click.echo(f"Kermion Offline Knowledge Pack: {stats['total_entries']} entries | SHA-256 Integrity: {status}")
+            for s, cnt in sorted(stats["by_source"].items()):
+                click.echo(f"  - {s}: {cnt} entries")
+            for err in stats["integrity_errors"]:
+                click.echo(f"  [FAIL] {err}")
+        if not stats["integrity_verified"]:
+            raise SystemExit(1)
+        return
+
+    hits = pack.lookup(query, source=source, limit=limit)
+    if json_out:
+        click.echo(_json.dumps([h.to_dict() for h in hits], indent=2))
+        return
+    if not hits:
+        click.echo(f"No offline knowledge entries matched '{query}'.")
+        return
+    for h in hits:
+        e = h.entry
+        click.echo(f"[{e.source.upper()}] {e.id} — {e.title} ({e.category}) [score={h.score:.1f}]")
+        click.echo(f"  Summary: {e.summary}")
+        if e.detection_hints:
+            click.echo(f"  Detect:  {e.detection_hints[0]}")
+        if e.mitigations:
+            click.echo(f"  Mitigate: {e.mitigations[0]}")
+
+
 if __name__ == "__main__":
     main()
