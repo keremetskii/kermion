@@ -143,7 +143,7 @@ sequenceDiagram
     Graph-->>Analyst: Linted ICD 203 Brief + Air-Gapped HTML + Self-Verifying ZIP Bundle
 ```
 
-Deep dives: [`docs/DESIGN_DECISIONS.md`](docs/DESIGN_DECISIONS.md) (10 Staff-grade design trade-offs, rejected alternatives & real bugs caught) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (package map, schema, trust boundaries, ADR-001–ADR-006) · [`docs/RESEARCH_REPORT.md`](docs/RESEARCH_REPORT.md) (full ablation tables & methodology) · [`docs/RSI.md`](docs/RSI.md) (3-loop bounded self-improvement contract) · [`SECURITY.md`](SECURITY.md).
+Deep dives: [`docs/DESIGN_DECISIONS.md`](docs/DESIGN_DECISIONS.md) (10 Staff-grade design trade-offs, rejected alternatives & real bugs caught) · [`docs/PRODUCT_ROADMAP.md`](docs/PRODUCT_ROADMAP.md) (CTI practitioner pain-point research & `v0.4–v1.0` goals) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (package map, schema, trust boundaries, ADR-001–ADR-006) · [`docs/RESEARCH_REPORT.md`](docs/RESEARCH_REPORT.md) (full ablation tables & methodology) · [`docs/RSI.md`](docs/RSI.md) (3-loop bounded self-improvement contract) · [`SECURITY.md`](SECURITY.md).
 
 ---
 

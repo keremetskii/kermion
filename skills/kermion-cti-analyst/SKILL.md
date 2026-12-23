@@ -1,6 +1,6 @@
 ---
 name: kermion-cti-analyst
-description: Bring-Your-Own-MCP Sidecar cognitive investigation engine, Bell-LaPadula cross-MCP egress guard, non-monotonic belief revision, passive CTI triage, AI abuse SQL hunting, and MCP/agent trace forensics powered by Kermion MCP (28 tools, Zero-LLM-Key mode).
+description: Bring-Your-Own-MCP Sidecar cognitive investigation engine, Bell-LaPadula cross-MCP egress guard, non-monotonic belief revision, passive CTI triage, AI abuse SQL hunting, multi-turn misuse trajectory detection, and MCP/agent trace forensics powered by Kermion MCP (29 tools, Zero-LLM-Key mode).
 ---
 
 # Kermion CTI Analyst Workflow Skill
