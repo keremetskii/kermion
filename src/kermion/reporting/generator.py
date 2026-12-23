@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import re
 from typing import Any, Callable
 
-from ..ach import ACHEvaluation
+from ..ach import ACHEvaluation, ACHHypothesis, LinchpinFinding
 from ..exporters import export_detection_scaffolds
 from ..models import EntityType, ExplorationNodeType, HygieneAction, utcnow_iso
 from ..storage import DualGraphStore, SilentOverlap
@@ -75,6 +75,102 @@ def _is_unverified_hunting_lead(entity: Any, min_hop: int) -> bool:
     return True
 
 
+def load_persisted_ach(
+    store: DualGraphStore,
+    investigation_id: str,
+) -> ACHEvaluation | None:
+    """Reconstruct the latest persisted ACHEvaluation stored on HYPOTHESIS exploration nodes."""
+    hyp_nodes = store.get_exploration_nodes(investigation_id, ExplorationNodeType.HYPOTHESIS)
+    for node in reversed(hyp_nodes):
+        content = node.content if isinstance(node.content, dict) else {}
+        ranked_full = content.get("ranked_full")
+        ranked_raw = content.get("ranked")
+        ranked_pairs: list[tuple[ACHHypothesis, float]] = []
+        if isinstance(ranked_full, list) and ranked_full:
+            for item in ranked_full:
+                if not isinstance(item, dict):
+                    continue
+                ranked_pairs.append(
+                    (
+                        ACHHypothesis(
+                            code=str(item.get("code", "")),
+                            statement=str(item.get("statement", "")),
+                            is_devils_advocate=bool(item.get("is_devils_advocate", False)),
+                        ),
+                        float(item.get("score", item.get("inconsistency_penalty", 0.0))),
+                    )
+                )
+        elif isinstance(ranked_raw, list) and ranked_raw:
+            for entry in ranked_raw:
+                if isinstance(entry, (list, tuple)) and len(entry) >= 3:
+                    ranked_pairs.append(
+                        (
+                            ACHHypothesis(
+                                code=str(entry[0]),
+                                statement=str(entry[1]),
+                                is_devils_advocate=bool(entry[3]) if len(entry) >= 4 else False,
+                            ),
+                            float(entry[2]),
+                        )
+                    )
+        if not ranked_pairs:
+            continue
+        ranked_pairs.sort(key=lambda pair: (pair[1], pair[0].code))
+        margin = float(
+            content.get(
+                "margin",
+                round(ranked_pairs[1][1] - ranked_pairs[0][1], 3) if len(ranked_pairs) > 1 else 0.0,
+            )
+        )
+        linchpins: list[LinchpinFinding] = []
+        for lp in content.get("linchpins") or []:
+            if isinstance(lp, dict):
+                linchpins.append(
+                    LinchpinFinding(
+                        evidence_id=str(lp.get("evidence_id", "")),
+                        label=str(lp.get("label", "")),
+                        original_winner=str(lp.get("original_winner", ranked_pairs[0][0].code)),
+                        flipped_winner=str(lp.get("flipped_winner", "")),
+                        explanation=str(lp.get("explanation", "")),
+                    )
+                )
+            elif isinstance(lp, str) and lp.strip():
+                linchpins.append(
+                    LinchpinFinding(
+                        evidence_id="persisted",
+                        label="persisted",
+                        original_winner=ranked_pairs[0][0].code,
+                        flipped_winner="",
+                        explanation=lp,
+                    )
+                )
+        return ACHEvaluation(
+            ranked_hypotheses=ranked_pairs,
+            leading_hypothesis=ranked_pairs[0][0],
+            diagnosticity_by_evidence={},
+            low_diagnosticity_noise=[str(x) for x in (content.get("low_diagnosticity_noise") or [])],
+            linchpins=linchpins,
+            margin_to_runner_up=margin,
+        )
+    return None
+
+
+def load_persisted_report_sections(
+    store: DualGraphStore,
+    investigation_id: str,
+) -> dict[str, str]:
+    """Load the latest linted host-agent prose sections stored on CLAIM exploration nodes."""
+    sections: dict[str, str] = {}
+    claim_nodes = store.get_exploration_nodes(investigation_id, ExplorationNodeType.CLAIM)
+    for node in claim_nodes:
+        content = node.content if isinstance(node.content, dict) else {}
+        slot_id = str(content.get("report_slot_id") or "").strip()
+        draft_text = str(content.get("draft_text") or "").strip()
+        if slot_id and draft_text:
+            sections[slot_id] = draft_text
+    return sections
+
+
 def compile_factsheet_from_store(
     store: DualGraphStore,
     investigation_id: str,
@@ -85,6 +181,8 @@ def compile_factsheet_from_store(
     inv = store.get_investigation(investigation_id)
     if not inv:
         raise ValueError(f"Investigation {investigation_id} not found.")
+    if ach is None:
+        ach = load_persisted_ach(store, inv.id)
 
     entities = store.get_investigation_entities(inv.id)
     receipts = store.get_investigation_receipts(inv.id)
@@ -422,9 +520,11 @@ class MicroSlotReportGenerator:
         factsheet: FactSheet,
         profile: StyleProfile,
         llm_callback: LLMProseCallback | None = None,
+        custom_sections: dict[str, str] | None = None,
     ) -> GeneratedReport:
         parts: list[str] = []
         audits: list[SlotAudit] = []
+        custom_map = {str(k).strip(): str(v).strip() for k, v in (custom_sections or {}).items() if str(v).strip()}
 
         if profile.formatting.tlp_banner_position in ("top", "top_and_bottom"):
             pap_bit = f" · PAP:{factsheet.pap}" if profile.formatting.include_pap else ""
@@ -442,10 +542,28 @@ class MicroSlotReportGenerator:
 
             # LLM_PROSE or HYBRID slot
             slot_facts = self._slice_facts(factsheet, slot)
-            if not slot_facts and slot.omit_if_no_facts:
+            if not slot_facts and slot.omit_if_no_facts and slot.slot_id not in custom_map:
                 continue
 
-            prose_text, audit = self._generate_prose_slot(slot, slot_facts, factsheet, profile, llm_callback)
+            if slot.slot_id in custom_map:
+                custom_txt = re.sub(
+                    rf"^\s*#{{1,6}}\s+{re.escape(slot.heading)}\s*\n+",
+                    "",
+                    custom_map[slot.slot_id],
+                    flags=re.I,
+                ).strip()
+                rep = self.linter.lint_slot(
+                    slot.slot_id,
+                    custom_txt,
+                    factsheet,
+                    profile,
+                    require_citations=bool(slot_facts),
+                    require_ttp_binding=slot.require_ttp_binding,
+                )
+                prose_text = custom_txt
+                audit = SlotAudit(slot.slot_id, "host_agent_custom", 1, False, rep)
+            else:
+                prose_text, audit = self._generate_prose_slot(slot, slot_facts, factsheet, profile, llm_callback)
             audits.append(audit)
 
             section_body = prose_text
@@ -677,6 +795,31 @@ class MicroSlotReportGenerator:
             fb_report if fb_report.passed else last_report,
         )
 
+    _RAW_IPV4_RE = re.compile(r"(?<![A-Za-z0-9.\[\]\-])(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?![0-9.\]])")
+    _RAW_URL_RE = re.compile(r"\b(https?://)([A-Za-z0-9.-]+\.[A-Za-z]{2,})(/[^\s)\"']*)?", re.I)
+
+    def _defang_objective_text(self, text: str, factsheet: FactSheet, profile: StyleProfile) -> str:
+        """Defang all known indicators plus any remaining bare IPv4/URLs (e.g. CDN decoys) in report metadata."""
+        out = self._defang_prose_text(text, factsheet, profile)
+        if profile.formatting.defang_style not in ("brackets_hxxp", "dual"):
+            return out
+        out = self._RAW_URL_RE.sub(
+            lambda m: (
+                ("hxxps://" if m.group(1).lower() == "https://" else "hxxp://")
+                + m.group(2).replace(".", "[.]")
+                + (m.group(3) or "")
+            ),
+            out,
+        )
+
+        def _ip_sub(m: re.Match[str]) -> str:
+            parts = m.group(1).split(".")
+            if all(p.isdigit() and 0 <= int(p) <= 255 for p in parts):
+                return "[.]".join(parts)
+            return m.group(1)
+
+        return self._RAW_IPV4_RE.sub(_ip_sub, out)
+
     def _render_deterministic_slot(
         self,
         slot: SectionSlotSpec,
@@ -685,14 +828,15 @@ class MicroSlotReportGenerator:
     ) -> str:
         sid = slot.slot_id
         if sid == "header":
+            safe_objective = self._defang_objective_text(factsheet.objective, factsheet, profile)
             return "\n".join([
-                f"| Field | Value |",
-                f"| :--- | :--- |",
+                "| Field | Value |",
+                "| :--- | :--- |",
                 f"| **Report ID** | `{factsheet.report_id}` |",
                 f"| **Style Profile** | `{profile.profile_id}` ({profile.name}) |",
                 f"| **Generated (UTC)** | `{factsheet.generated_utc}` |",
                 f"| **Handling** | `TLP:{factsheet.tlp}` · `PAP:{factsheet.pap}` |",
-                f"| **Objective / PIR** | {factsheet.objective} |",
+                f"| **Objective / PIR** | {safe_objective} |",
             ])
 
         if sid == "iocs":

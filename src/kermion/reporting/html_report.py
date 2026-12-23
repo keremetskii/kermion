@@ -20,7 +20,12 @@ from ..ach import ACHEvaluation
 from ..exporters import export_detection_scaffolds, export_stix21_bundle
 from ..models import HygieneAction
 from ..storage import DualGraphStore
-from .generator import GeneratedReport, MicroSlotReportGenerator, compile_factsheet_from_store
+from .generator import (
+    GeneratedReport,
+    MicroSlotReportGenerator,
+    compile_factsheet_from_store,
+    load_persisted_report_sections,
+)
 from .profiles import StyleProfile, get_builtin_profile
 
 
@@ -145,6 +150,7 @@ def render_interactive_html_report(
     report: GeneratedReport | None = None,
     ach: ACHEvaluation | None = None,
     profile: StyleProfile | None = None,
+    custom_sections: dict[str, str] | None = None,
 ) -> str:
     """Compile a self-contained, air-gapped interactive HTML CTI dossier for a stored investigation."""
     inv = store.get_investigation(investigation_id)
@@ -154,7 +160,10 @@ def render_interactive_html_report(
     overlaps = store.find_silent_overlaps(inv.id)
     fs = compile_factsheet_from_store(store, inv.id, ach=ach, overlaps=overlaps)
     used_profile = profile or get_builtin_profile("campaign_attribution")
-    gen_report = report or MicroSlotReportGenerator().generate(fs, used_profile)
+    merged_sections = {**load_persisted_report_sections(store, inv.id), **(custom_sections or {})}
+    gen_report = report or MicroSlotReportGenerator().generate(
+        fs, used_profile, custom_sections=merged_sections or None
+    )
 
     entities = store.get_investigation_entities(inv.id)
     rels = store.get_investigation_relationships(inv.id)

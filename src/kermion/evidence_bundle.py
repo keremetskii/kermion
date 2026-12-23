@@ -29,6 +29,7 @@ from .ach import ACHEvaluation
 from .exporters import export_stix21_bundle
 from .models import utcnow_iso
 from .reporting import MicroSlotReportGenerator, compile_factsheet_from_store, get_builtin_profile
+from .reporting.generator import load_persisted_report_sections
 from .reporting.html_report import render_interactive_html_report
 from .storage import DualGraphStore
 
@@ -159,6 +160,7 @@ def export_evidence_bundle_zip(
     style_id: str = "campaign_attribution",
     write_sha256_sidecar: bool = False,
     telemetry_summary: dict[str, Any] | None = None,
+    custom_sections: dict[str, str] | None = None,
 ) -> BundleExportResult:
     """Export a self-verifying ZIP evidence bundle for an investigation."""
     inv = store.get_investigation(investigation_id)
@@ -168,7 +170,8 @@ def export_evidence_bundle_zip(
     profile = get_builtin_profile(style_id)
     overlaps = store.find_silent_overlaps(inv.id)
     fs = compile_factsheet_from_store(store, inv.id, ach=ach, overlaps=overlaps)
-    generated = MicroSlotReportGenerator().generate(fs, profile)
+    merged_sections = {**load_persisted_report_sections(store, inv.id), **(custom_sections or {})}
+    generated = MicroSlotReportGenerator().generate(fs, profile, custom_sections=merged_sections or None)
     html_str = render_interactive_html_report(store, inv.id, report=generated, ach=ach, profile=profile)
     stix_bundle = export_stix21_bundle(store, inv.id)
 
