@@ -653,7 +653,7 @@ def trace_scan_cmd(trace_file: str, out: str | None, db: str | None) -> None:
 @main.command("eval")
 @click.option(
     "--track",
-    type=click.Choice(["all", "prompt_injection", "ioc_extraction", "pivot_hygiene", "external_noisy"]),
+    type=click.Choice(["all", "prompt_injection", "ioc_extraction", "pivot_hygiene", "replay", "external_noisy"]),
     default="all",
     help="Evaluation track to execute.",
 )
@@ -700,6 +700,24 @@ def eval_cmd(track: str, profile: str, stage2_llm: str | None, fmt: str, out: st
             click.echo(f"Wrote external noisy benchmark scorecard -> {out_path.resolve()}")
         else:
             click.echo(rendered)
+        return
+
+    if track == "replay":
+        import json as _json
+
+        from .evals import run_replay_benchmark
+
+        rep_d = run_replay_benchmark()
+        rendered = _json.dumps(rep_d.to_dict(), indent=2) if fmt == "json" else rep_d.to_markdown()
+        if out:
+            out_path = Path(out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered, encoding="utf-8")
+            click.echo(f"Wrote Track D replay scorecard -> {out_path.resolve()}")
+        else:
+            click.echo(rendered)
+        if rep_d.scenarios_passed < rep_d.scenarios_total:
+            raise SystemExit(1)
         return
 
     tracks = None if track == "all" else [track]

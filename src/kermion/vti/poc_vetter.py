@@ -284,6 +284,21 @@ class FakePoCScanner:
             if isinstance(node, ast.Attribute) and _dotted_name(node) == "os.environ":
                 cred_read_line = cred_read_line or getattr(node, "lineno", None)
 
+            # 2b. Detect subscript obfuscation on __builtins__/globals(): __builtins__['ev'+'al']
+            if isinstance(node, ast.Subscript):
+                base_name = _dotted_name(node.value)
+                if base_name in ("__builtins__", "builtins"):
+                    key_val = _fold_const_str(node.slice)
+                    if key_val in ("eval", "exec", "__import__", "compile") and not isinstance(node.slice, ast.Constant):
+                        _add(
+                            "ast_obfuscated_builtin_or_import",
+                            "HIGH",
+                            50,
+                            getattr(node, "lineno", None),
+                            f"AST detected obfuscated subscript lookup {base_name}['{key_val}'].",
+                            f"{base_name}['{key_val}']",
+                        )
+
             # 3. Inspect function calls
             if isinstance(node, ast.Call):
                 full_name = _dotted_name(node.func)

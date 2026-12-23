@@ -34,6 +34,9 @@ jobs:
         run: |
           python -m kermion.cli eval --track all --format markdown --out evals/ci_scorecard.md
           cat evals/ci_scorecard.md
+          python -m kermion.cli eval --track replay --format markdown --out evals/ci_replay_scorecard.md
+          cat evals/ci_replay_scorecard.md
+          python -m kermion.cli cluster-campaigns --benchmark
 
   go-egress-proxy:
     runs-on: ubuntu-latest

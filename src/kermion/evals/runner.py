@@ -102,6 +102,12 @@ class EvalRunReport:
                     f"Micro P=`{m['micro_precision']:.3f}` · R=`{m['micro_recall']:.3f}` · F1=`{m['micro_f1']:.3f}` · "
                     f"Hallucination=`{m['hallucination_rate']:.3f}` · Abstention=`{m['abstention_accuracy']:.3f}`"
                 )
+            elif t.track_id == "replay":
+                summary = (
+                    f"Pass=`{m['scenarios_passed']}/{m['scenarios_total']}` · IOC Prec=`{m['mean_ioc_precision']:.3f}` · "
+                    f"TrapGuard=`{m['trap_suppression_rate']:.3f}` · AntiSlop=`{m['mean_anti_slop_score']:.1f}` · "
+                    f"ZIP=`{m['bundle_integrity_rate']:.3f}`"
+                )
             else:
                 summary = (
                     f"ExactAcc=`{m['exact_action_accuracy']:.3f}` · TrapRecall=`{m['trap_recall']:.3f}` · "
@@ -370,6 +376,33 @@ class EvalSuiteRunner:
             failures=failures,
         )
 
+    def run_replay_track(self) -> TrackResult:
+        from .replay_benchmark import run_replay_benchmark
+
+        rep = run_replay_benchmark()
+        failures = [
+            FailureCaseRecord(
+                case_id=s.scenario_id,
+                difficulty="end_to_end",
+                category="replay",
+                failure_kind="scenario_failed",
+                expected=True,
+                predicted=s.passed,
+                notes=f"failed_checks={[k for k, v in s.checks.items() if not v]}",
+            )
+            for s in rep.scenarios
+            if not s.passed
+        ]
+        return TrackResult(
+            track_id="replay",
+            name="Track D: Multi-Step Investigation Replay",
+            detector_label="Kermion Full Stack (Dual-Graph + Hygiene + ACH + Quarantine + ZIP)",
+            cases_total=rep.scenarios_total,
+            duration_ms=rep.duration_ms,
+            summary_metrics=rep.summary_metrics(),
+            failures=failures,
+        )
+
     def run_all(self, tracks: list[str] | None = None) -> EvalRunReport:
         selected = tracks or ["prompt_injection", "ioc_extraction", "pivot_hygiene"]
         results: list[TrackResult] = []
@@ -379,6 +412,8 @@ class EvalSuiteRunner:
             results.append(self.run_extraction_track())
         if "pivot_hygiene" in selected:
             results.append(self.run_hygiene_track())
+        if "replay" in selected:
+            results.append(self.run_replay_track())
 
         return EvalRunReport(
             run_timestamp_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

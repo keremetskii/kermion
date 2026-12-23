@@ -16,6 +16,11 @@ from .metrics import (
     compute_pr_auc,
     compute_set_extraction_metrics,
 )
+from .replay_benchmark import (
+    ReplayBenchmarkReport,
+    ReplayScenarioResult,
+    run_replay_benchmark,
+)
 from .runner import EvalRunReport, EvalSuiteRunner, TrackResult
 
 __all__ = [
@@ -27,6 +32,8 @@ __all__ = [
     "HygieneMetrics",
     "NoisyBenchmarkCase",
     "NoisyRunProfileResult",
+    "ReplayBenchmarkReport",
+    "ReplayScenarioResult",
     "TrackResult",
     "compute_binary_metrics",
     "compute_fpr_at_tpr",
@@ -34,4 +41,5 @@ __all__ = [
     "compute_set_extraction_metrics",
     "evaluate_external_noisy_profile",
     "render_external_noisy_scorecard",
+    "run_replay_benchmark",
 ]
