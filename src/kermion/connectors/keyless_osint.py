@@ -444,13 +444,26 @@ class CISAKEVConnector(BaseConnector):
         if hit:
             attrs["kev_vendor"] = hit.get("vendorProject")
             attrs["kev_product"] = hit.get("product")
+            attrs["kev_vuln_name"] = hit.get("vulnerabilityName")
             attrs["kev_date_added"] = hit.get("dateAdded")
+            attrs["kev_due_date"] = hit.get("dueDate")
             attrs["kev_ransomware_use"] = hit.get("knownRansomwareCampaignUse")
-        facts = [
-            f"CISA KEV HIT for {cve}: vendor={attrs.get('kev_vendor')}, product={attrs.get('kev_product')}, ransomware={attrs.get('kev_ransomware_use')}."
-            if in_kev
-            else f"{cve} is not currently listed in CISA KEV."
-        ]
+            attrs["kev_cwes"] = list(hit.get("cwes") or [])
+            attrs["kev_short_description"] = str(hit.get("shortDescription") or "")[:360]
+            attrs["kev_required_action"] = str(hit.get("requiredAction") or "")[:240]
+            attrs["kev_notes"] = str(hit.get("notes") or "")[:360]
+        if in_kev:
+            cwe_bit = f", cwes={attrs['kev_cwes']}" if attrs.get("kev_cwes") else ""
+            due_bit = f", due={attrs['kev_due_date']}" if attrs.get("kev_due_date") else ""
+            desc_bit = f", summary={attrs['kev_short_description'][:180]}" if attrs.get("kev_short_description") else ""
+            notes_bit = f", refs={attrs['kev_notes'][:180]}" if attrs.get("kev_notes") else ""
+            facts = [
+                f"CISA KEV HIT for {cve}: vendor={attrs.get('kev_vendor')}, product={attrs.get('kev_product')}, "
+                f"date_added={attrs.get('kev_date_added')}{due_bit}, ransomware={attrs.get('kev_ransomware_use')}"
+                f"{cwe_bit}{desc_bit}{notes_bit}."
+            ]
+        else:
+            facts = [f"{cve} is not currently listed in CISA KEV."]
         return ConnectorResult(
             source_name=self.name,
             query_ref=f"{self.KEV_URL}#{cve}",

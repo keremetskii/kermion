@@ -57,7 +57,7 @@ class GeneratedReport:
 
 
 def _is_unverified_hunting_lead(entity: Any, min_hop: int) -> bool:
-    """Return True if an entity is an uncorroborated speculative lead (e.g. /24 neighbor or pulse dump)."""
+    """Return True if an entity is an uncorroborated speculative lead (e.g. /24 neighbor, pDNS dump, or pulse dump)."""
     if min_hop == 0:
         return False
     attrs = entity.attributes or {}
@@ -65,7 +65,12 @@ def _is_unverified_hunting_lead(entity: Any, min_hop: int) -> bool:
         return False
     if attrs.get("corroborated"):
         return False
-    if int(attrs.get("vt_malicious", 0) or 0) > 0 or int(attrs.get("otx_pulse_count", 0) or 0) > 0:
+    if (
+        int(attrs.get("vt_malicious", 0) or 0) > 0
+        or int(attrs.get("otx_pulse_count", 0) or 0) > 0
+        or int(attrs.get("malwarebazaar_hits", 0) or 0) > 0
+        or int(attrs.get("threatfox_hits", 0) or 0) > 0
+    ):
         return False
     return True
 
@@ -217,7 +222,12 @@ def compile_factsheet_from_store(
     # Identify KEV / EPSS status from collected facts and attributes for accurate CVE prioritization
     kev_confirmed_cves: set[str] = set()
     for f in facts:
-        if f.source_name == "cisa_kev" and ("listed in cisa kev" in f.text.lower() or "actively exploited" in f.text.lower()):
+        ft_low = f.text.lower()
+        if (
+            f.source_name == "cisa_kev"
+            and "not currently listed" not in ft_low
+            and ("cisa kev hit" in ft_low or "listed in cisa kev" in ft_low or "actively exploited" in ft_low)
+        ):
             for m_cve in re.findall(r"\bCVE-\d{4}-\d{4,7}\b", f.text, re.I):
                 kev_confirmed_cves.add(m_cve.upper())
 

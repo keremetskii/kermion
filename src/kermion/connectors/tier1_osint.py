@@ -66,6 +66,21 @@ class ThreatFoxConnector(BaseConnector):
                 )
                 rels.append((entity_type, value, RelationshipType.ASSOCIATED_WITH, EntityType.MALWARE, str(fam), {}))
 
+        if rows:
+            entities.insert(
+                0,
+                (
+                    entity_type,
+                    value,
+                    {
+                        "threatfox_hits": len(rows),
+                        "threatfox_families": sorted(families),
+                        "corroborated": True,
+                        "entity_disposition": "confirmed_ioc",
+                    },
+                ),
+            )
+
         facts = [f"ThreatFox matched {len(rows)} IOC record(s) for {value}; malware families={sorted(families)}."]
         return ConnectorResult(
             source_name=self.name,
@@ -107,13 +122,66 @@ class MalwareBazaarConnector(BaseConnector):
 
         entities: list[tuple[EntityType, str, dict[str, Any]]] = []
         rels: list[tuple[EntityType, str, RelationshipType, EntityType, str, dict[str, Any]]] = []
+        sigs: list[str] = []
+        seen_sigs: set[str] = set()
+        tags_seen: set[str] = set()
         for item in rows[:5]:
             sig = item.get("signature")
             if sig:
-                entities.append((EntityType.MALWARE, str(sig), {"imphash": item.get("imphash"), "tlsh": item.get("tlsh")}))
-                rels.append((EntityType.SHA256, value, RelationshipType.ASSOCIATED_WITH, EntityType.MALWARE, str(sig), {}))
+                sig_s = str(sig).strip()
+                if sig_s and sig_s.lower() not in seen_sigs:
+                    seen_sigs.add(sig_s.lower())
+                    sigs.append(sig_s)
+                entities.append(
+                    (
+                        EntityType.MALWARE,
+                        sig_s,
+                        {
+                            "imphash": item.get("imphash"),
+                            "tlsh": item.get("tlsh"),
+                            "file_type": item.get("file_type") or item.get("file_type_mime"),
+                        },
+                    )
+                )
+                rels.append((EntityType.SHA256, value, RelationshipType.ASSOCIATED_WITH, EntityType.MALWARE, sig_s, {}))
+            for t in item.get("tags") or []:
+                if t:
+                    tags_seen.add(str(t))
 
-        facts = [f"MalwareBazaar returned {len(rows)} sample record(s) for SHA-256 {value[:16]}..."]
+        if rows:
+            first = rows[0]
+            file_type = str(first.get("file_type") or first.get("file_type_mime") or "unknown")
+            file_arch = str(first.get("file_arch") or "")
+            file_name = str(first.get("file_name") or "")
+            first_seen = str(first.get("first_seen") or "unknown")
+            tags_sorted = sorted(tags_seen)[:10]
+            entities.insert(
+                0,
+                (
+                    EntityType.SHA256,
+                    value,
+                    {
+                        "malwarebazaar_hits": len(rows),
+                        "malwarebazaar_signatures": sigs,
+                        "malwarebazaar_file_type": file_type,
+                        "malwarebazaar_file_arch": file_arch,
+                        "malwarebazaar_file_name": file_name,
+                        "malwarebazaar_first_seen": first_seen,
+                        "malwarebazaar_tags": tags_sorted,
+                        "corroborated": True,
+                        "entity_disposition": "confirmed_ioc",
+                    },
+                ),
+            )
+            arch_bit = f" ({file_arch})" if file_arch else ""
+            fname_bit = f", file_name={file_name}" if file_name else ""
+            facts = [
+                f"MalwareBazaar HIT for SHA-256 {value[:16]}... ({len(rows)} sample record(s)): "
+                f"signature={sigs or ['unclassified']}, file_type={file_type}{arch_bit}{fname_bit}, "
+                f"first_seen={first_seen}, tags={tags_sorted[:8]}."
+            ]
+        else:
+            facts = [f"MalwareBazaar returned 0 sample record(s) for SHA-256 {value[:16]}..."]
         return ConnectorResult(
             source_name=self.name,
             query_ref=f"{url}?get_info={value}",
@@ -197,19 +265,61 @@ class NVD2Connector(BaseConnector):
         data: dict[str, Any] = resp.json()
         vulns = data.get("vulnerabilities", [])
         cvss_score = None
+        cvss_vector = None
+        description = ""
+        cwes: list[str] = []
+        published = None
         if vulns:
-            metrics = vulns[0].get("cve", {}).get("metrics", {})
+            cve_obj = vulns[0].get("cve", {})
+            published = cve_obj.get("published")
+            for desc_item in cve_obj.get("descriptions", []):
+                if isinstance(desc_item, dict) and desc_item.get("lang") == "en" and desc_item.get("value"):
+                    description = str(desc_item["value"]).strip()
+                    break
+            metrics = cve_obj.get("metrics", {})
             for key in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30"):
                 if metrics.get(key):
-                    cvss_score = metrics[key][0].get("cvssData", {}).get("baseScore")
+                    cvss_data = metrics[key][0].get("cvssData", {})
+                    cvss_score = cvss_data.get("baseScore")
+                    cvss_vector = cvss_data.get("vectorString")
                     break
+            for weak in cve_obj.get("weaknesses", []):
+                if not isinstance(weak, dict):
+                    continue
+                for wd in weak.get("description", []):
+                    val_w = str(wd.get("value", "")).strip().upper()
+                    if val_w.startswith("CWE-") and val_w not in cwes:
+                        cwes.append(val_w)
 
-        entities = [(EntityType.CVE, cve, {"nvd_cvss": cvss_score})]
-        facts = [f"NVD 2.0 for {cve}: base_cvss={cvss_score}."]
+        entities = [
+            (
+                EntityType.CVE,
+                cve,
+                {
+                    "nvd_cvss": cvss_score,
+                    "nvd_cvss_vector": cvss_vector,
+                    "nvd_cwes": cwes,
+                    "nvd_published": published,
+                    "nvd_description": description[:400],
+                },
+            )
+        ]
+        vec_bit = f" ({cvss_vector})" if cvss_vector else ""
+        cwe_bit = f", cwes={cwes}" if cwes else ""
+        desc_bit = f", summary={description[:240]}" if description else ""
+        facts = [f"NVD 2.0 for {cve}: base_cvss={cvss_score}{vec_bit}{cwe_bit}{desc_bit}."]
         return ConnectorResult(
             source_name=self.name,
             query_ref=url,
-            raw_payload={"cve": cve, "cvss": cvss_score, "totalResults": data.get("totalResults", 0)},
+            raw_payload={
+                "cve": cve,
+                "cvss": cvss_score,
+                "cvss_vector": cvss_vector,
+                "cwes": cwes,
+                "published": published,
+                "description": description[:1000],
+                "totalResults": data.get("totalResults", 0),
+            },
             entities=entities,
             relationships=[],
             facts=facts,
@@ -327,10 +437,26 @@ class VirusTotalPassiveConnector(BaseConnector):
         cert = attrs.get("last_https_certificate", {})
         thumb = cert.get("thumbprint_sha256")
         if thumb:
-            issuer_cn = cert.get("issuer", {}).get("CN", "")
+            subj_dict = cert.get("subject") if isinstance(cert.get("subject"), dict) else {}
+            iss_dict = cert.get("issuer") if isinstance(cert.get("issuer"), dict) else {}
+            subject_str = ", ".join(f"{k}={v}" for k, v in subj_dict.items() if v)
+            issuer_cn = str(iss_dict.get("CN", "") or ", ".join(f"{k}={v}" for k, v in iss_dict.items() if v))
             san_list = cert.get("extensions", {}).get("subject_alternative_name", [])
+            ent_meta["vt_tls_thumbprint"] = thumb
+            if subject_str:
+                ent_meta["tls_subject"] = subject_str
+            if issuer_cn:
+                ent_meta["tls_issuer"] = issuer_cn
             entities.append(
-                (EntityType.CERTIFICATE, f"vt_cert:{thumb}", {"issuer": issuer_cn, "san_count": len(san_list) if isinstance(san_list, list) else 1})
+                (
+                    EntityType.CERTIFICATE,
+                    f"vt_cert:{thumb}",
+                    {
+                        "subject": subject_str,
+                        "issuer": issuer_cn,
+                        "san_count": len(san_list) if isinstance(san_list, list) else 1,
+                    },
+                )
             )
             rels.append((entity_type, value, RelationshipType.USES_CERTIFICATE, EntityType.CERTIFICATE, f"vt_cert:{thumb}", {"via": "virustotal"}))
 
@@ -346,7 +472,15 @@ class VirusTotalPassiveConnector(BaseConnector):
         return ConnectorResult(
             source_name=self.name,
             query_ref=url,
-            raw_payload={"value": value, "stats": stats, "reputation": attrs.get("reputation"), "tags": tags[:10]},
+            raw_payload={
+                "value": value,
+                "stats": stats,
+                "reputation": attrs.get("reputation"),
+                "tags": tags[:10],
+                "tls_subject": ent_meta.get("tls_subject"),
+                "tls_issuer": ent_meta.get("tls_issuer"),
+                "tls_thumbprint": thumb,
+            },
             entities=entities,
             relationships=rels,
             facts=facts,
@@ -388,8 +522,36 @@ class ValidinPassiveDNSConnector(BaseConnector):
             ip_val = row.get("value") if entity_type == EntityType.DOMAIN else value
             dom_val = value if entity_type == EntityType.DOMAIN else row.get("key")
             if ip_val and dom_val:
-                entities.append((EntityType.IP, str(ip_val), {"pdns_source": "validin", "first_seen": row.get("first_seen"), "last_seen": row.get("last_seen")}))
-                entities.append((EntityType.DOMAIN, str(dom_val), {"pdns_source": "validin"}))
+                if entity_type == EntityType.IP:
+                    entities.append((EntityType.IP, str(ip_val), {"pdns_source": "validin", "first_seen": row.get("first_seen"), "last_seen": row.get("last_seen")}))
+                    entities.append(
+                        (
+                            EntityType.DOMAIN,
+                            str(dom_val),
+                            {
+                                "pdns_source": "validin",
+                                "source": "validin_pdns",
+                                "entity_disposition": "hunting_lead",
+                                "corroborated": False,
+                            },
+                        )
+                    )
+                else:
+                    entities.append(
+                        (
+                            EntityType.IP,
+                            str(ip_val),
+                            {
+                                "pdns_source": "validin",
+                                "source": "validin_pdns",
+                                "first_seen": row.get("first_seen"),
+                                "last_seen": row.get("last_seen"),
+                                "entity_disposition": "hunting_lead",
+                                "corroborated": False,
+                            },
+                        )
+                    )
+                    entities.append((EntityType.DOMAIN, str(dom_val), {"pdns_source": "validin"}))
                 rels.append((EntityType.DOMAIN, str(dom_val), RelationshipType.RESOLVES_TO, EntityType.IP, str(ip_val), {"via": "validin_pdns"}))
 
         facts = [f"Validin Passive DNS for {value}: retrieved {len(a_rows)} historical A record(s)."]
@@ -426,9 +588,29 @@ class AlienVaultOTXConnector(BaseConnector):
         resp.raise_for_status()
         data: dict[str, Any] = resp.json()
         pulses = data.get("pulse_info", {}).get("pulses", [])
-        pulse_names = [str(p.get("name", "")) for p in pulses[:8] if isinstance(p, dict)]
+        # Deduplicate pulses by lowercase name preserving order so duplicate community pulses
+        # never crowd out distinct campaign titles (e.g. UNC6201 / GRIMBOLT / BRICKSTORM).
+        unique_pulses: list[dict[str, Any]] = []
+        unique_pulse_names: list[str] = []
+        seen_pnames: set[str] = set()
+        for p in pulses:
+            if not isinstance(p, dict):
+                continue
+            pn = str(p.get("name", "")).strip()
+            pn_key = pn.lower()
+            if pn and pn_key not in seen_pnames:
+                seen_pnames.add(pn_key)
+                unique_pulse_names.append(pn)
+                unique_pulses.append(p)
+            elif not pn:
+                unique_pulses.append(p)
+        pulse_names = unique_pulse_names[:10]
 
-        otx_meta: dict[str, Any] = {"otx_pulse_count": len(pulses), "otx_pulses": pulse_names}
+        otx_meta: dict[str, Any] = {
+            "otx_pulse_count": len(pulses),
+            "otx_unique_pulse_count": len(unique_pulse_names),
+            "otx_pulses": pulse_names,
+        }
         if pulses:
             otx_meta["corroborated"] = True
             otx_meta["entity_disposition"] = "confirmed_ioc"
@@ -436,20 +618,24 @@ class AlienVaultOTXConnector(BaseConnector):
         rels: list[tuple[EntityType, str, RelationshipType, EntityType, str, dict[str, Any]]] = []
         cve_re = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.I)
         noisy_pulse_re = re.compile(r"\b(?:honeypot|bruteforce|scanner|blocklist|tor exit|mass scan|ssh attack|firehol)\b", re.I)
+        digest_adv_re = re.compile(r"\b(?:digest|roundup|weekly|monthly|bulletin|newsletter|summary|update\s+\d+|https?://)\b", re.I)
         pulse_cves: set[str] = set()
+        adversaries_seen: set[str] = set()
         cooccurring_added = 0
         pulses_expanded = 0
 
-        for p in pulses[:8]:
-            if not isinstance(p, dict):
-                continue
+        for p in unique_pulses[:10]:
             pname = str(p.get("name", "")).strip()
             pid = str(p.get("id", "")).strip()
             adv = p.get("adversary")
             tags = p.get("tags") or []
             if adv:
-                entities.append((EntityType.INTRUSION_SET, str(adv), {"source": "alienvault_otx"}))
-                rels.append((EntityType.INTRUSION_SET, str(adv), RelationshipType.ASSOCIATED_WITH, entity_type, value, {"via": "otx_pulse"}))
+                adv_s = str(adv).strip()
+                # Skip multi-comma / >55-char newsletter digest strings masquerading as intrusion sets
+                if adv_s and len(adv_s) <= 55 and adv_s.count(",") < 2 and ";" not in adv_s and not digest_adv_re.search(adv_s):
+                    adversaries_seen.add(adv_s)
+                    entities.append((EntityType.INTRUSION_SET, adv_s, {"source": "alienvault_otx"}))
+                    rels.append((EntityType.INTRUSION_SET, adv_s, RelationshipType.ASSOCIATED_WITH, entity_type, value, {"via": "otx_pulse"}))
 
             # Extract CVEs cited in pulse titles/tags (e.g. CVE-2026-123890)
             blob = f"{pname} {' '.join(str(t) for t in tags)}"
@@ -551,7 +737,9 @@ class AlienVaultOTXConnector(BaseConnector):
                 except Exception:
                     pass
 
-        # Also fetch free OTX passive DNS resolutions for domains/IPs
+        # Also fetch free OTX passive DNS resolutions for domains/IPs.
+        # Historical pDNS neighbors (especially on multi-tenant commercial VPS IPs) MUST start as
+        # unverified hunting leads until independently corroborated!
         pdns_count = 0
         if entity_type in (EntityType.DOMAIN, EntityType.IP):
             try:
@@ -565,20 +753,56 @@ class AlienVaultOTXConnector(BaseConnector):
                         host = str(row.get("hostname", "")).strip().lower()
                         rtype = str(row.get("record_type", "")).upper()
                         if rtype == "A" and addr and host:
-                            entities.append((EntityType.IP, addr, {"source": "otx_pdns", "first": row.get("first"), "last": row.get("last")}))
-                            entities.append((EntityType.DOMAIN, host, {"source": "otx_pdns"}))
+                            if entity_type == EntityType.IP:
+                                entities.append(
+                                    (
+                                        EntityType.DOMAIN,
+                                        host,
+                                        {
+                                            "source": "otx_pdns",
+                                            "first": row.get("first"),
+                                            "last": row.get("last"),
+                                            "entity_disposition": "hunting_lead",
+                                            "corroborated": False,
+                                        },
+                                    )
+                                )
+                            else:
+                                entities.append(
+                                    (
+                                        EntityType.IP,
+                                        addr,
+                                        {
+                                            "source": "otx_pdns",
+                                            "first": row.get("first"),
+                                            "last": row.get("last"),
+                                            "entity_disposition": "hunting_lead",
+                                            "corroborated": False,
+                                        },
+                                    )
+                                )
+                                entities.append((EntityType.DOMAIN, host, {"source": "otx_pdns"}))
                             rels.append((EntityType.DOMAIN, host, RelationshipType.RESOLVES_TO, EntityType.IP, addr, {"via": "otx_pdns"}))
             except Exception:
                 pass
 
         facts = [
-            f"AlienVault OTX for {value}: {len(pulses)} pulse(s), {pdns_count} passive DNS record(s), "
-            f"pulse_cves={sorted(pulse_cves)}, cooccurring_iocs={cooccurring_added}, sample={pulse_names[:3]}."
+            f"AlienVault OTX for {value}: {len(pulses)} pulse(s) ({len(unique_pulse_names)} unique), "
+            f"{pdns_count} passive DNS record(s), pulse_cves={sorted(pulse_cves)}, "
+            f"cooccurring_iocs={cooccurring_added}, pulses={pulse_names[:8]}."
         ]
         return ConnectorResult(
             source_name=self.name,
             query_ref=url,
-            raw_payload={"value": value, "pulse_count": len(pulses), "pulses": pulse_names},
+            raw_payload={
+                "value": value,
+                "pulse_count": len(pulses),
+                "unique_pulse_count": len(unique_pulse_names),
+                "pulses": unique_pulse_names[:20],
+                "adversaries": sorted(adversaries_seen),
+                "pulse_cves": sorted(pulse_cves),
+                "pdns_count": pdns_count,
+            },
             entities=entities,
             relationships=rels,
             facts=facts,
@@ -620,27 +844,108 @@ class ShodanSearchConnector(BaseConnector):
             ports = data.get("ports", [])
             asn = data.get("asn")
             org = data.get("org")
-            entities.append((EntityType.IP, value, {"shodan_ports": ports, "shodan_org": org, "hostnames": data.get("hostnames", [])}))
-            if asn:
-                entities.append((EntityType.ASN, str(asn), {"org": org}))
-                rels.append((EntityType.IP, value, RelationshipType.HOSTED_ON_ASN, EntityType.ASN, str(asn), {"via": "shodan_api"}))
+            jarm_list: list[str] = []
+            tls_subjects: list[str] = []
+            tls_issuers: list[str] = []
+            http_titles: list[str] = []
+            http_headers_chunks: list[str] = []
+            ssh_banners: list[str] = []
+            favicon_hashes: list[str] = []
+            service_banners: list[dict[str, Any]] = []
+
             for item in data.get("data", [])[:10]:
-                fav = (item.get("http") or {}).get("favicon", {})
-                if isinstance(fav, dict) and fav.get("hash") is not None:
-                    fhash = str(fav["hash"])
-                    entities.append((EntityType.FAVICON_HASH, fhash, {"source": "shodan_api"}))
-                    rels.append((EntityType.IP, value, RelationshipType.ASSOCIATED_WITH, EntityType.FAVICON_HASH, fhash, {"via": "http_favicon"}))
+                if not isinstance(item, dict):
+                    continue
+                port_num = item.get("port")
+                raw_banner = str(item.get("data") or "").strip()
+                product = str(item.get("product") or "")
+                version = str(item.get("version") or "")
+                if len(service_banners) < 5 and (raw_banner or product):
+                    service_banners.append(
+                        {
+                            "port": port_num,
+                            "transport": item.get("transport"),
+                            "product": product,
+                            "version": version,
+                            "banner": raw_banner[:260],
+                        }
+                    )
+                if (port_num == 22 or "ssh" in product.lower() or raw_banner.startswith("SSH-")) and raw_banner:
+                    first_line = raw_banner.splitlines()[0].strip()
+                    if first_line and first_line not in ssh_banners:
+                        ssh_banners.append(first_line[:120])
+
+                http_blk = item.get("http") or {}
+                if isinstance(http_blk, dict):
+                    title = str(http_blk.get("title") or "").strip()
+                    if title and title not in http_titles:
+                        http_titles.append(title[:120])
+                    srv = str(http_blk.get("server") or "").strip()
+                    if raw_banner.startswith("HTTP/"):
+                        hdr_head = raw_banner.split("\r\n\r\n", 1)[0][:320]
+                        if hdr_head:
+                            http_headers_chunks.append(hdr_head)
+                    elif srv:
+                        http_headers_chunks.append(f"Server: {srv}")
+                    fav = http_blk.get("favicon", {})
+                    if isinstance(fav, dict) and fav.get("hash") is not None:
+                        fhash = str(fav["hash"])
+                        if fhash not in favicon_hashes:
+                            favicon_hashes.append(fhash)
+                        entities.append((EntityType.FAVICON_HASH, fhash, {"source": "shodan_api"}))
+                        rels.append((EntityType.IP, value, RelationshipType.ASSOCIATED_WITH, EntityType.FAVICON_HASH, fhash, {"via": "http_favicon"}))
+
                 ssl_blk = item.get("ssl") or {}
                 if isinstance(ssl_blk, dict):
                     jarm = ssl_blk.get("jarm")
                     if jarm and jarm != "0" * 62:
-                        entities.append((EntityType.JA4_FINGERPRINT, str(jarm), {"kind": "jarm", "source": "shodan_api"}))
-                        rels.append((EntityType.IP, value, RelationshipType.ASSOCIATED_WITH, EntityType.JA4_FINGERPRINT, str(jarm), {"via": "shodan_jarm"}))
-                    fp256 = ((ssl_blk.get("cert") or {}).get("fingerprint") or {}).get("sha256")
+                        jarm_s = str(jarm)
+                        if jarm_s not in jarm_list:
+                            jarm_list.append(jarm_s)
+                        entities.append((EntityType.JA4_FINGERPRINT, jarm_s, {"kind": "jarm", "source": "shodan_api"}))
+                        rels.append((EntityType.IP, value, RelationshipType.ASSOCIATED_WITH, EntityType.JA4_FINGERPRINT, jarm_s, {"via": "shodan_jarm"}))
+                    cert_blk = ssl_blk.get("cert") or {}
+                    subj_d = cert_blk.get("subject") if isinstance(cert_blk.get("subject"), dict) else {}
+                    iss_d = cert_blk.get("issuer") if isinstance(cert_blk.get("issuer"), dict) else {}
+                    subj_s = ", ".join(f"{k}={v}" for k, v in subj_d.items() if v)
+                    iss_s = ", ".join(f"{k}={v}" for k, v in iss_d.items() if v)
+                    if subj_s and subj_s not in tls_subjects:
+                        tls_subjects.append(subj_s[:180])
+                    if iss_s and iss_s not in tls_issuers:
+                        tls_issuers.append(iss_s[:180])
+                    fp256 = (cert_blk.get("fingerprint") or {}).get("sha256")
                     if fp256:
                         ckey = f"sha256:{fp256}"
-                        entities.append((EntityType.CERTIFICATE, ckey, {"source": "shodan_api"}))
+                        entities.append((EntityType.CERTIFICATE, ckey, {"source": "shodan_api", "subject": subj_s, "issuer": iss_s}))
                         rels.append((EntityType.IP, value, RelationshipType.USES_CERTIFICATE, EntityType.CERTIFICATE, ckey, {"via": "shodan_ssl"}))
+
+            ip_attrs: dict[str, Any] = {
+                "shodan_ports": ports,
+                "shodan_org": org,
+                "org": org,
+                "asn": str(asn) if asn else None,
+                "hostnames": data.get("hostnames", []),
+                "service_banners": service_banners,
+            }
+            if jarm_list:
+                ip_attrs["jarm"] = jarm_list[0]
+            if tls_subjects:
+                ip_attrs["tls_subject"] = tls_subjects[0]
+            if tls_issuers:
+                ip_attrs["tls_issuer"] = tls_issuers[0]
+            if http_titles:
+                ip_attrs["http_title"] = http_titles[0]
+            if http_headers_chunks:
+                ip_attrs["http_headers"] = "\n".join(http_headers_chunks)[:600]
+            if ssh_banners:
+                ip_attrs["ssh_banner"] = ssh_banners[0]
+            if favicon_hashes:
+                ip_attrs["favicon_mmh3"] = favicon_hashes[0]
+
+            entities.insert(0, (EntityType.IP, value, ip_attrs))
+            if asn:
+                entities.append((EntityType.ASN, str(asn), {"org": org}))
+                rels.append((EntityType.IP, value, RelationshipType.HOSTED_ON_ASN, EntityType.ASN, str(asn), {"via": "shodan_api"}))
 
             # Strictly cardinality-gated /24 neighbor cluster check for ORB/VPN/management relays.
             # Guard: NEVER expand /24 neighbors on commercial multi-tenant VPS/cloud ASNs (e.g. Hetzner, AWS, DO)!
@@ -692,11 +997,36 @@ class ShodanSearchConnector(BaseConnector):
                     pass
 
             nb_note = "skipped_commercial_vps" if (orb_ports and vps_skipped) else str(subnet_neighbors)
-            facts = [f"Shodan host {value}: org={org}, asn={asn}, ports={ports[:15]}, /24_orb_neighbors={nb_note}."]
+            fp_bits: list[str] = []
+            if jarm_list:
+                fp_bits.append(f"jarm={jarm_list[0]}")
+            if tls_subjects:
+                fp_bits.append(f"tls_subject={tls_subjects[0][:80]}")
+            if http_titles:
+                fp_bits.append(f"http_title={http_titles[0][:60]!r}")
+            if ssh_banners:
+                fp_bits.append(f"ssh={ssh_banners[0][:60]!r}")
+            if favicon_hashes:
+                fp_bits.append(f"favicon_mmh3={favicon_hashes[0]}")
+            fp_str = (", " + ", ".join(fp_bits)) if fp_bits else ""
+            facts = [f"Shodan host {value}: org={org}, asn={asn}, ports={ports[:15]}{fp_str}, /24_orb_neighbors={nb_note}."]
             return ConnectorResult(
                 source_name=self.name,
                 query_ref=f"https://api.shodan.io/shodan/host/{value}",
-                raw_payload={"ip": value, "org": org, "asn": asn, "ports": ports, "subnet_neighbors": subnet_neighbors},
+                raw_payload={
+                    "ip": value,
+                    "org": org,
+                    "asn": asn,
+                    "ports": ports,
+                    "jarm": jarm_list[:3],
+                    "tls_subjects": tls_subjects[:3],
+                    "tls_issuers": tls_issuers[:3],
+                    "http_titles": http_titles[:3],
+                    "ssh_banners": ssh_banners[:3],
+                    "favicon_hashes": favicon_hashes[:3],
+                    "service_banners": service_banners,
+                    "subnet_neighbors": subnet_neighbors,
+                },
                 entities=entities,
                 relationships=rels,
                 facts=facts,

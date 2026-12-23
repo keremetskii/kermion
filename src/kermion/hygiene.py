@@ -193,6 +193,17 @@ ISP_VPS_PTR_PATTERNS = (
     re.compile(r"\.static\.[a-z0-9\-]+\.[a-z]{2,}$", re.I),
 )
 
+# Public wildcard IP-reflection DNS services (e.g., `149.248.11.71.sslip.io` -> 149.248.11.71).
+# Never attacker-registered C2 domains; keep as passive context and pivot on the underlying IP instead.
+WILDCARD_IP_REFLECTION_SUFFIXES = (
+    ".sslip.io",
+    ".nip.io",
+    ".xip.io",
+    ".lvh.me",
+    ".localtest.me",
+    ".traefik.me",
+)
+
 
 class PivotHygieneEngine:
     """Code-enforced pre-pivot hygiene gate with MISP warninglist support."""
@@ -468,6 +479,20 @@ class PivotHygieneEngine:
                 ),
                 reroute_suggestions=["pivot_on_host_ip_ports_and_certs"],
                 matched_rule="isp_vps_reverse_ptr_guard",
+            )
+
+        # Dynamic wildcard IP-reflection DNS services (sslip.io / nip.io / xip.io) -> REROUTE
+        if any(domain.endswith(suf) for suf in WILDCARD_IP_REFLECTION_SUFFIXES):
+            return PivotHygieneVerdict(
+                action=HygieneAction.REROUTE,
+                pivot_quality_score=15,
+                category="wildcard_ip_reflection_dns",
+                reason=(
+                    f"Domain '{domain}' uses a public wildcard IP-reflection DNS service. "
+                    "It is not an attacker-registered domain; pivot on the underlying IP instead."
+                ),
+                reroute_suggestions=["pivot_on_host_ip_ports_and_certs"],
+                matched_rule="wildcard_ip_reflection_guard",
             )
 
         # Parking detection via NS or HTML snippet
