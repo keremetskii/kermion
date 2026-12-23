@@ -45,6 +45,39 @@ BLOCKED_EGRESS_HOSTNAMES = {
     "instance-data.ec2.internal",
 }
 
+# ARTEX debrief.go-inspired credential/secret redaction patterns for handoff notes & proxy audit logs
+_SECRET_SCRUB_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]*)?\b"), "[REDACTED_JWT]"),
+    (
+        re.compile(
+            r"\b(?:(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}|"
+            r"(?:sk|pk|rk)[_-](?:live|test|ant|proj)?[A-Za-z0-9_-]{10,}|"
+            r"gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|"
+            r"glpat-[A-Za-z0-9_-]{12,}|xox[abposr]-[A-Za-z0-9-]{10,}|"
+            r"AIza[0-9A-Za-z_-]{16,}|npm_[A-Za-z0-9]{12,}|pypi-[A-Za-z0-9_-]{12,})\b"
+        ),
+        "[REDACTED_API_KEY]",
+    ),
+    (re.compile(r"(?i)\b(bearer|basic|digest)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 [REDACTED_TOKEN]"),
+    (
+        re.compile(
+            r"(?i)\b((?:authorization|proxy-authorization|set-cookie|cookie|x-api-key|x-auth-token|"
+            r"password|passwd|passphrase|secret|api[_-]?key|access[_-]?token|session[_-]?id)\s*[:=]\s*)"
+            r"(?:\"[^\"]{3,}\"|'[^']{3,}'|[^\s,;|\n]{4,})"
+        ),
+        r"\1[REDACTED]",
+    ),
+)
+
+
+def scrub_secrets(text: str) -> str:
+    """Deterministically scrub private keys, JWTs, API keys, Bearer tokens, Cookies, and passwords."""
+    out = text or ""
+    for pat, repl in _SECRET_SCRUB_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
 
 def unwrap_embedded_ipv4(
     ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,

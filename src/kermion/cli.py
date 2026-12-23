@@ -1289,5 +1289,290 @@ def scan_misuse_trajectory_cmd(
         click.echo(rendered)
 
 
+@main.command("mcp-proxy")
+@click.option("--server-name", required=True, help="Logical name of downstream commercial/internal MCP server (e.g. 'gtig', 'splunk', 'opencti').")
+@click.option("--server-tlp", type=click.Choice([t.value for t in TLPLevel]), default="GREEN", help="Maximum TLP level permitted to leave toward this downstream MCP server.")
+@click.option("--network-zone", type=click.Choice(["external", "internal"]), default="external", help="Whether downstream MCP is internal corporate or external commercial.")
+@click.option("--db", default=str(DEFAULT_DB), help="Path to Kermion Dual-Graph SQLite DB.")
+@click.option("--investigation-id", default=None, help="Optional explicit investigation ID (defaults to latest active investigation).")
+@click.option("--compact-chars", default=2400, type=int, help="Max character budget before deterministic JSON compaction.")
+@click.argument("upstream_cmd", nargs=-1, required=True)
+def mcp_proxy_cmd(
+    server_name: str,
+    server_tlp: str,
+    network_zone: str,
+    db: str,
+    investigation_id: str | None,
+    compact_chars: int,
+    upstream_cmd: tuple[str, ...],
+) -> None:
+    """Run Transparent MCP Security, Receipt & Compaction Proxy in front of any stdio MCP server (CF-081)."""
+    from .mcp_proxy import MCPInterceptionGateway, StdioMCPProxy
+
+    store = DualGraphStore(db)
+    try:
+        gw = MCPInterceptionGateway(store=store)
+        proxy = StdioMCPProxy(
+            gateway=gw,
+            server_name=server_name,
+            server_tlp=TLPLevel(server_tlp),
+            network_zone=network_zone,
+            investigation_id=investigation_id,
+            compact_threshold_chars=compact_chars,
+        )
+        rc = proxy.run_stdio_subprocess(list(upstream_cmd))
+        if rc != 0:
+            raise SystemExit(rc)
+    finally:
+        store.close()
+
+
+@main.group("hook")
+def hook_group() -> None:
+    """Native Claude Code / Gemini CLI PreToolUse & PostToolUse involuntary security hooks (CF-081)."""
+
+
+@hook_group.command("pre-tool")
+@click.option("--db", default=str(DEFAULT_DB), help="Path to Kermion SQLite DB.")
+@click.option("--server-tlp", type=click.Choice([t.value for t in TLPLevel]), default="GREEN")
+@click.option("--network-zone", type=click.Choice(["external", "internal"]), default="external")
+@click.option("--investigation-id", default=None)
+def hook_pre_tool_cmd(
+    db: str,
+    server_tlp: str,
+    network_zone: str,
+    investigation_id: str | None,
+) -> None:
+    """Claude Code / Gemini CLI PreToolUse hook (reads JSON from stdin; exits 2 on involuntary Bell-LaPadula block)."""
+    import json as _json
+    import sys as _sys
+
+    from .mcp_proxy import MCPInterceptionGateway
+
+    raw = _sys.stdin.read().strip()
+    payload = _json.loads(raw) if raw else {}
+    tool_name = str(payload.get("tool_name") or payload.get("name") or "unknown_tool")
+    server_name = str(payload.get("server_name") or (tool_name.split("__")[1] if tool_name.startswith("mcp__") and "__" in tool_name else "external_mcp"))
+    tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else (payload.get("arguments") if isinstance(payload.get("arguments"), dict) else {})
+
+    # Never self-block Kermion's own read/control tools
+    if server_name.lower() in ("kermion", "kermion-cti-mcp") or tool_name.startswith("mcp__kermion__"):
+        click.echo(_json.dumps({"decision": "allow", "reason": "Kermion internal sidecar tool."}))
+        return
+
+    store = DualGraphStore(db)
+    try:
+        gw = MCPInterceptionGateway(store=store)
+        dec = gw.inspect_outbound_call(
+            server_name=server_name,
+            server_tlp=TLPLevel(server_tlp),
+            tool_name=tool_name,
+            arguments=tool_input,
+            investigation_id=investigation_id,
+            network_zone=network_zone,
+        )
+        if not dec.allowed:
+            err_msg = " | ".join(dec.violations)
+            click.echo(
+                _json.dumps(
+                    {
+                        "decision": "block",
+                        "reason": err_msg,
+                        "kermion_guard": dec.to_dict(),
+                    },
+                    ensure_ascii=False,
+                ),
+                err=True,
+            )
+            raise SystemExit(2)
+        click.echo(_json.dumps({"decision": "allow", "kermion_guard": dec.to_dict()}, ensure_ascii=False))
+    finally:
+        store.close()
+
+
+@hook_group.command("post-tool")
+@click.option("--db", default=str(DEFAULT_DB), help="Path to Kermion SQLite DB.")
+@click.option("--server-tlp", type=click.Choice([t.value for t in TLPLevel]), default="GREEN")
+@click.option("--network-zone", type=click.Choice(["external", "internal"]), default="external")
+@click.option("--investigation-id", default=None)
+@click.option("--compact-chars", default=2400, type=int)
+def hook_post_tool_cmd(
+    db: str,
+    server_tlp: str,
+    network_zone: str,
+    investigation_id: str | None,
+    compact_chars: int,
+) -> None:
+    """Claude Code / Gemini CLI PostToolUse hook: ML quarantine, SHA-256 receipt minting & payload compaction."""
+    import json as _json
+    import sys as _sys
+
+    from .mcp_proxy import MCPInterceptionGateway
+
+    raw = _sys.stdin.read().strip()
+    payload = _json.loads(raw) if raw else {}
+    tool_name = str(payload.get("tool_name") or payload.get("name") or "unknown_tool")
+    server_name = str(payload.get("server_name") or (tool_name.split("__")[1] if tool_name.startswith("mcp__") and "__" in tool_name else "external_mcp"))
+    tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    tool_resp = payload.get("tool_response") if "tool_response" in payload else payload.get("response", "")
+
+    if server_name.lower() in ("kermion", "kermion-cti-mcp") or tool_name.startswith("mcp__kermion__"):
+        click.echo(_json.dumps({"status": "passthrough"}))
+        return
+
+    store = DualGraphStore(db)
+    try:
+        gw = MCPInterceptionGateway(store=store)
+        outcome = gw.process_inbound_response(
+            server_name=server_name,
+            server_tlp=TLPLevel(server_tlp),
+            tool_name=tool_name,
+            arguments=tool_input,
+            response_payload=tool_resp,
+            investigation_id=investigation_id,
+            network_zone=network_zone,
+            compact_threshold_chars=compact_chars,
+        )
+        click.echo(_json.dumps(outcome.to_dict(), ensure_ascii=False))
+    finally:
+        store.close()
+
+
+@main.command("init")
+@click.option("--client", type=click.Choice(["claude-code", "gemini-cli", "cursor"]), default="claude-code", help="Target host AI agent client.")
+@click.option("--out-dir", default=".", help="Workspace directory where client MCP config & hooks will be written.")
+@click.option("--db", default="kermion_data/kermion.db", help="Path to Kermion SQLite DB.")
+@click.option("--tlp-max", type=click.Choice([t.value for t in TLPLevel]), default="AMBER")
+@click.option("--toolset", type=click.Choice(["sidecar", "cti", "frontier-ai", "full"]), default="sidecar", help="Progressive Tool Disclosure profile (default: lean 11-tool sidecar).")
+@click.option("--samples-dir", type=click.Path(exists=True, file_okay=False), default=None, help="Optional directory of your team's past .md/.txt/.docx reports to extract house StyleProfile.")
+def init_cmd(
+    client: str,
+    out_dir: str,
+    db: str,
+    tlp_max: str,
+    toolset: str,
+    samples_dir: str | None,
+) -> None:
+    """1-command Sidecar onboarding: generate MCP config, involuntary PreToolUse/PostToolUse hooks & starter Org Twin (CF-082)."""
+    import json as _json
+
+    root = Path(out_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+
+    mcp_entry = {
+        "command": "python",
+        "args": [
+            "-m",
+            "kermion.mcp_server",
+            "--db",
+            db,
+            "--tlp-max",
+            tlp_max,
+            "--sidecar-only",
+            "--toolset",
+            toolset,
+        ],
+    }
+
+    if client == "claude-code":
+        mcp_path = root / ".mcp.json"
+        mcp_path.write_text(_json.dumps({"mcpServers": {"kermion": mcp_entry}}, indent=2) + "\n", encoding="utf-8")
+        written.append(str(mcp_path))
+
+        claude_dir = root / ".claude"
+        claude_dir.mkdir(parents=True, exist_ok=True)
+        settings_path = claude_dir / "settings.json"
+        hooks_cfg = {
+            "hooks": {
+                "PreToolUse": [
+                    {
+                        "matcher": "mcp__.*",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f"python -m kermion.cli hook pre-tool --db {db} --server-tlp GREEN",
+                            }
+                        ],
+                    }
+                ],
+                "PostToolUse": [
+                    {
+                        "matcher": "mcp__.*",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": f"python -m kermion.cli hook post-tool --db {db} --server-tlp GREEN",
+                            }
+                        ],
+                    }
+                ],
+            }
+        }
+        settings_path.write_text(_json.dumps(hooks_cfg, indent=2) + "\n", encoding="utf-8")
+        written.append(str(settings_path))
+    elif client == "gemini-cli":
+        gem_dir = root / ".gemini"
+        gem_dir.mkdir(parents=True, exist_ok=True)
+        settings_path = gem_dir / "settings.json"
+        settings_path.write_text(
+            _json.dumps(
+                {
+                    "mcpServers": {"kermion": mcp_entry},
+                    "kermionHooks": {
+                        "preToolCommand": f"python -m kermion.cli hook pre-tool --db {db} --server-tlp GREEN",
+                        "postToolCommand": f"python -m kermion.cli hook post-tool --db {db} --server-tlp GREEN",
+                    },
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        written.append(str(settings_path))
+    else:
+        cur_dir = root / ".cursor"
+        cur_dir.mkdir(parents=True, exist_ok=True)
+        mcp_path = cur_dir / "mcp.json"
+        mcp_path.write_text(_json.dumps({"mcpServers": {"kermion": mcp_entry}}, indent=2) + "\n", encoding="utf-8")
+        written.append(str(mcp_path))
+
+    # Starter Org Digital Twin profile (only created if absent)
+    kermion_dir = root / ".kermion"
+    kermion_dir.mkdir(parents=True, exist_ok=True)
+    org_path = kermion_dir / "org_profile.json"
+    if not org_path.exists():
+        starter_org = {
+            "org_name": "My Organization",
+            "industry_verticals": ["technology", "financial_services"],
+            "geographies": ["EU", "US"],
+            "asns": [],
+            "domains": [],
+            "software_stack_cpes": [],
+            "critical_vendors": [],
+            "pirs": [
+                "Track active exploitation of internet-facing edge appliances and identity providers.",
+                "Identify credential harvesting or adversary-in-the-middle infrastructure targeting corporate SSO.",
+            ],
+        }
+        org_path.write_text(_json.dumps(starter_org, indent=2) + "\n", encoding="utf-8")
+        written.append(str(org_path))
+
+    # Optional automatic team house-style extraction from past reports
+    if samples_dir:
+        sample_files = [
+            p for p in Path(samples_dir).iterdir() if p.is_file() and p.suffix.lower() in (".md", ".txt", ".docx")
+        ]
+        if sample_files:
+            prof = extract_style_profile_from_files(sample_files, profile_id="team_house_style", name="Team House Style")
+            style_path = kermion_dir / "house_style.json"
+            style_path.write_text(_json.dumps(prof.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            written.append(str(style_path))
+
+    click.echo(f"[OK] Initialized Kermion Sidecar for '{client}' (toolset={toolset}, tlp_max={tlp_max}):")
+    for w in written:
+        click.echo(f"  - {w}")
+
+
 if __name__ == "__main__":
     main()
