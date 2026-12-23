@@ -22,9 +22,19 @@ from .replay_benchmark import (
     run_replay_benchmark,
 )
 from .runner import EvalRunReport, EvalSuiteRunner, TrackResult
+from .sidecar_ablation import (
+    AblationScenarioSpec,
+    ConditionAggregate,
+    ScenarioConditionOutcome,
+    SidecarAblationReport,
+    build_ablation_scenarios,
+    run_sidecar_ablation,
+)
 
 __all__ = [
+    "AblationScenarioSpec",
     "BinaryClassificationMetrics",
+    "ConditionAggregate",
     "EXTERNAL_NOISY_DATASET",
     "EvalRunReport",
     "EvalSuiteRunner",
@@ -34,7 +44,10 @@ __all__ = [
     "NoisyRunProfileResult",
     "ReplayBenchmarkReport",
     "ReplayScenarioResult",
+    "ScenarioConditionOutcome",
+    "SidecarAblationReport",
     "TrackResult",
+    "build_ablation_scenarios",
     "compute_binary_metrics",
     "compute_fpr_at_tpr",
     "compute_pr_auc",
@@ -42,4 +55,5 @@ __all__ = [
     "evaluate_external_noisy_profile",
     "render_external_noisy_scorecard",
     "run_replay_benchmark",
+    "run_sidecar_ablation",
 ]

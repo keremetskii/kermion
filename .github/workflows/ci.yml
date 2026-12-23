@@ -36,6 +36,8 @@ jobs:
           cat evals/ci_scorecard.md
           python -m kermion.cli eval --track replay --format markdown --out evals/ci_replay_scorecard.md
           cat evals/ci_replay_scorecard.md
+          python -m kermion.cli eval --track sidecar_ablation --format markdown --out evals/ci_sidecar_ablation.md
+          cat evals/ci_sidecar_ablation.md
           python -m kermion.cli cluster-campaigns --benchmark
 
   go-egress-proxy:

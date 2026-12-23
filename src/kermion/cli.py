@@ -653,7 +653,9 @@ def trace_scan_cmd(trace_file: str, out: str | None, db: str | None) -> None:
 @main.command("eval")
 @click.option(
     "--track",
-    type=click.Choice(["all", "prompt_injection", "ioc_extraction", "pivot_hygiene", "replay", "external_noisy"]),
+    type=click.Choice(
+        ["all", "prompt_injection", "ioc_extraction", "pivot_hygiene", "replay", "sidecar_ablation", "external_noisy"]
+    ),
     default="all",
     help="Evaluation track to execute.",
 )
@@ -663,7 +665,13 @@ def trace_scan_cmd(trace_file: str, out: str | None, db: str | None) -> None:
     default="ml_cascade",
     help="Detector profile to evaluate (or side-by-side compare).",
 )
-@click.option("--stage2-llm", default=None, help="Optional live LLM model for Stage-2 gray-zone verification on external_noisy track.")
+@click.option(
+    "--stage2-llm",
+    "--llm",
+    "stage2_llm",
+    default=None,
+    help="Optional live LLM model for Stage-2 external_noisy verification OR Track E live head-to-head ablation.",
+)
 @click.option("--format", "fmt", type=click.Choice(["markdown", "json"]), default="markdown")
 @click.option("--out", default=None, help="Optional output file path for scorecard.")
 def eval_cmd(track: str, profile: str, stage2_llm: str | None, fmt: str, out: str | None) -> None:
@@ -717,6 +725,31 @@ def eval_cmd(track: str, profile: str, stage2_llm: str | None, fmt: str, out: st
         else:
             click.echo(rendered)
         if rep_d.scenarios_passed < rep_d.scenarios_total:
+            raise SystemExit(1)
+        return
+
+    if track == "sidecar_ablation":
+        import json as _json
+
+        from .evals import run_sidecar_ablation
+
+        router_e: LLMRouter | None = None
+        if stage2_llm:
+            cfg_e = LLMRouterConfig.from_env()
+            cfg_e.fast_model = stage2_llm
+            cfg_e.planner_model = stage2_llm
+            cfg_e.ach_model = stage2_llm
+            router_e = LLMRouter(config=cfg_e)
+        rep_e = run_sidecar_ablation(llm_router=router_e, model_label=stage2_llm)
+        rendered = _json.dumps(rep_e.to_dict(), indent=2, ensure_ascii=False) if fmt == "json" else rep_e.to_markdown()
+        if out:
+            out_path = Path(out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered, encoding="utf-8")
+            click.echo(f"Wrote Track E sidecar ablation scorecard -> {out_path.resolve()}")
+        else:
+            click.echo(rendered)
+        if rep_e.sidecar.scenarios_passed < rep_e.sidecar.scenarios_total:
             raise SystemExit(1)
         return
 
