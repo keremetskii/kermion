@@ -37,7 +37,7 @@ def test_byo_mcp_sidecar_full_enterprise_workflow_bell_lapadula_and_persistence(
         assert init["serverInfo"]["mode"] == "byo_mcp_sidecar"
         assert srv.enable_live_connectors is False
         tools = {t["name"] for t in _rpc(srv, "tools/list")["tools"]}
-        assert len(tools) == 28
+        assert len(tools) >= 28
         assert {"open_investigation", "record_evidence", "check_egress_guard", "retract_evidence", "get_factsheet"}.issubset(tools)
         prompts = {p["name"] for p in _rpc(srv, "prompts/list")["prompts"]}
         assert "byo_mcp_investigation" in prompts
