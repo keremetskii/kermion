@@ -20,14 +20,15 @@ from typing import Any
 
 from .ach import ACHEngine, ACHEvaluation, ACHEvidenceItem, ACHHypothesis
 from .hygiene import is_commercial_vps_asn
-from .models import ACHRating, EntityRecord, EntityType, HygieneAction
+from .models import ACHRating, EntityRecord, EntityType, ExplorationNodeType, HygieneAction
 from .reporting.generator import compile_factsheet_from_store
 from .storage import DualGraphStore
 
 
 _HIGH_SIGNAL_POSITIVE_RE = re.compile(
-    r"(?:malicious=[1-9]\d*|pulse|kev|actively\s+exploited|c2|beacon|ransomware|"
-    r"stealer|cobalt\s+strike|sliver|phishing|credential\s+harvest|backdoor|rat\b)",
+    r"(?:malicious=[1-9]\d*|pulse|cisa\s+kev\s+hit|actively\s+exploited|malwarebazaar\s+hit|"
+    r"threatfox\s+matched\s+[1-9]|c2|beacon|ransomware|stealer|cobalt\s+strike|sliver|"
+    r"phishing|credential\s+harvest|backdoor|rat\b)",
     re.I,
 )
 _EMPTY_ZERO_HIT_RE = re.compile(
@@ -36,12 +37,12 @@ _EMPTY_ZERO_HIT_RE = re.compile(
     re.I,
 )
 
-# Preferred passive connectors by entity type for disambiguating ACH ties
+# Preferred passive connectors by entity type for disambiguating ACH ties (matched to exact `.name` strings!)
 PREFERRED_CONNECTORS_BY_TYPE: dict[EntityType, list[str]] = {
-    EntityType.IP: ["virustotal_passive", "alienvault_otx", "shodan_api", "shodan_internetdb", "rdap"],
-    EntityType.DOMAIN: ["virustotal_passive", "alienvault_otx", "crtsh", "doh", "rdap", "urlscan"],
-    EntityType.SHA256: ["virustotal_passive", "alienvault_otx", "malwarebazaar"],
-    EntityType.CVE: ["cisa_kev", "first_epss", "nvd"],
+    EntityType.IP: ["virustotal_passive", "alienvault_otx", "shodan_api", "shodan_internetdb", "abusech_threatfox", "rdap", "ripestat"],
+    EntityType.DOMAIN: ["virustotal_passive", "alienvault_otx", "crt_sh", "doh", "rdap", "urlscan", "abusech_threatfox"],
+    EntityType.SHA256: ["virustotal_passive", "alienvault_otx", "abusech_malwarebazaar", "abusech_threatfox"],
+    EntityType.CVE: ["cisa_kev", "first_epss", "nvd_api_2"],
     EntityType.ASN: ["ripestat", "rdap"],
 }
 
@@ -174,7 +175,9 @@ class HypothesisDrivenACHOrchestrator:
         fs = compile_factsheet_from_store(store, inv.id, overlaps=overlaps)
         entities = store.get_investigation_entities(inv.id)
         receipts = store.get_investigation_receipts(inv.id)
+        tainted_receipts = [r for r in receipts if r.prompt_injection_hit]
         unique_roots = {r.root_origin_id for r in receipts}
+        clean_unique_roots = {r.root_origin_id for r in receipts if not r.prompt_injection_hit}
         lineage = store.get_entity_fact_lineage(inv.id)
         receipt_by_id = {r.id: r for r in receipts}
 
@@ -250,11 +253,11 @@ class HypothesisDrivenACHOrchestrator:
             )
 
         # Explicit "Dog That Didn't Bark" (ABSENT_I) items when critical corroboration is still missing!
-        if len(unique_roots) <= 1:
+        if len(clean_unique_roots) <= 1:
             evidence_items.append(
                 ACHEvidenceItem(
                     evidence_id="ABSENT-ORIGIN",
-                    label="Independent second root-origin passive corroboration is currently absent.",
+                    label="Independent second clean root-origin passive corroboration is currently absent.",
                     admiralty_grade="B2",
                     ratings={"H1": ACHRating.ABSENT_I, "H2": ACHRating.N, "H3": ACHRating.N},
                 )
@@ -268,17 +271,14 @@ class HypothesisDrivenACHOrchestrator:
                     ratings={"H1": ACHRating.ABSENT_I, "H2": ACHRating.C, "H3": ACHRating.N},
                 )
             )
-        if any(r.prompt_injection_hit for r in receipts):
-            evidence_items.append(
-                ACHEvidenceItem(
-                    evidence_id="TAINT-PI",
-                    label="At least one source receipt triggered indirect prompt-injection quarantine.",
-                    admiralty_grade="A1",
-                    ratings={"H1": ACHRating.I, "H2": ACHRating.N, "H3": ACHRating.C},
-                )
-            )
+        # SECURITY INVARIANT: Indirect prompt-injection taint MUST NEVER penalize H1 as disconfirming evidence!
+        # Otherwise an adversary can deliberately embed prompt injection in a paste to flip auto-ACH away from H1.
+        # Instead, taint is surfaced as a dedicated InformationGainGap + confidence ceiling when clean origins < 2.
 
         ach_eval = self.ach_engine.evaluate(hypotheses, evidence_items)
+        effective_confidence_cap = ach_eval.confidence_cap
+        if tainted_receipts and len(clean_unique_roots) < 2:
+            effective_confidence_cap = "Low"
 
         # 3. Compute ranked Information-Gain Gaps
         gaps: list[InformationGainGap] = []
@@ -305,9 +305,24 @@ class HypothesisDrivenACHOrchestrator:
                 if unexplored:
                     cand_list.append((ent, hd, unexplored))
 
-        # Gap Type A: CDN / Reverse-Proxy Reroute -> Origin Unwrap
+        # Gap Type A: CDN / Reverse-Proxy Reroute -> Origin Unwrap (strictly CDN traps, NOT ISP/VPS PTRs or sslip.io!)
+        hyg_nodes = store.get_exploration_nodes(inv.id, ExplorationNodeType.HYGIENE_BLOCK)
+        hyg_cat_by_val = {
+            str(n.content.get("value", "")).lower(): str(n.content.get("category", "")).lower()
+            for n in hyg_nodes
+        }
+
+        def _is_cdn_reroute(ent: EntityRecord) -> bool:
+            if ent.hygiene_status != HygieneAction.REROUTE:
+                return False
+            cat = hyg_cat_by_val.get(ent.canonical_value.lower(), "")
+            if cat:
+                return cat.startswith("cdn_") or any(k in cat for k in ("cloudflare", "fastly", "akamai"))
+            reason_low = (ent.hygiene_reason or "").lower()
+            return any(k in reason_low for k in ("cdn", "cloudflare", "fastly", "akamai"))
+
         for ent in entities:
-            if ent.hygiene_status == HygieneAction.REROUTE:
+            if _is_cdn_reroute(ent):
                 gaps.append(
                     InformationGainGap(
                         gap_id=f"G{gap_idx}",
@@ -319,12 +334,32 @@ class HypothesisDrivenACHOrchestrator:
                         ),
                         target_entity=ent.canonical_value,
                         target_entity_type=ent.entity_type.value,
-                        recommended_connectors=["crtsh", "doh", "urlscan"],
+                        recommended_connectors=["crt_sh", "doh", "urlscan"],
                         why_it_matters="Avoids CDN graph explosion while testing whether H1 has hidden dedicated infrastructure.",
                     )
                 )
                 gap_idx += 1
                 break
+
+        # Gap Type A2: Prompt-injection taint detected -> require clean out-of-band corroboration (never flip H1!)
+        if tainted_receipts:
+            gaps.append(
+                InformationGainGap(
+                    gap_id=f"G{gap_idx}",
+                    priority=12,
+                    kind="prompt_injection_taint_corroboration",
+                    question=(
+                        f"{len(tainted_receipts)} receipt(s) triggered prompt-injection quarantine "
+                        f"({', '.join(r.source_name for r in tainted_receipts[:3])}). "
+                        "Corroborate any claims originating solely from quarantined text via independent passive OSINT."
+                    ),
+                    target_entity=cand_list[0][0].canonical_value if cand_list else inv.seed_value,
+                    target_entity_type=cand_list[0][0].entity_type.value if cand_list else inv.seed_type.value,
+                    recommended_connectors=cand_list[0][2][:3] if cand_list else [],
+                    why_it_matters="Prevents adversaries from poisoning narratives or suppressing H1 via injected instructions.",
+                )
+            )
+            gap_idx += 1
 
         # Gap Type B: ACH Tie or Narrow Margin -> Break tie with independent passive source!
         if (ach_eval.is_tie or ach_eval.margin_to_runner_up < 1.0) and cand_list:
@@ -436,9 +471,9 @@ class HypothesisDrivenACHOrchestrator:
             should_stop = True
             stop_reason = (
                 "No remaining clean unexplored passive pivots within max_hops; "
-                f"proceed to linted report under [{ach_eval.confidence_cap} Confidence]."
+                f"proceed to linted report under [{effective_confidence_cap} Confidence]."
             )
-        elif not ach_eval.is_tie and ach_eval.margin_to_runner_up >= 1.5 and not ach_eval.linchpins and len(unique_roots) >= 2:
+        elif not ach_eval.is_tie and ach_eval.margin_to_runner_up >= 1.5 and not ach_eval.linchpins and len(clean_unique_roots) >= 2:
             should_stop = True
             stop_reason = (
                 f"ACH leading hypothesis {ach_eval.leading_hypothesis.code if ach_eval.leading_hypothesis else 'H1'} "
@@ -448,7 +483,7 @@ class HypothesisDrivenACHOrchestrator:
         return HypothesisLoopStep(
             investigation_id=inv.id,
             ach=ach_eval,
-            confidence_cap=ach_eval.confidence_cap,
+            confidence_cap=effective_confidence_cap,
             is_tie=ach_eval.is_tie,
             margin=ach_eval.margin_to_runner_up,
             unique_root_origins=len(unique_roots),

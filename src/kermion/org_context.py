@@ -65,10 +65,12 @@ def evaluate_ssvc(
     epss_score: float = 0.0,
     has_public_poc: bool = False,
     automatable: bool = False,
-    technical_impact: str = "partial",   # total | partial
-    mission_prevalence: str = "support", # essential | support | minimal
+    technical_impact: str | None = None,   # total | partial (defaults to total if cvss >= 9.0 when omitted)
+    mission_prevalence: str = "support",   # essential | support | minimal
+    cvss: float | None = None,
 ) -> SSVCDecision:
     """Deterministic CISA/CERT-CC SSVC prioritization tree (aligned with BOD 26-04)."""
+    eff_impact = technical_impact if technical_impact is not None else ("total" if (cvss is not None and cvss >= 9.0) else "partial")
     if in_cisa_kev or epss_score >= 0.70:
         exploitation = "active"
     elif has_public_poc or epss_score >= 0.20:
@@ -77,30 +79,31 @@ def evaluate_ssvc(
         exploitation = "none"
 
     if exploitation == "active":
-        if technical_impact == "total" or mission_prevalence == "essential" or automatable:
+        if eff_impact == "total" or mission_prevalence == "essential" or automatable:
             action = "Act"
         else:
             action = "Attend"
     elif exploitation == "poc":
-        if technical_impact == "total" and (automatable or mission_prevalence == "essential"):
+        if eff_impact == "total" and (automatable or mission_prevalence == "essential"):
             action = "Attend"
         elif automatable or mission_prevalence == "essential":
             action = "Track*"
         else:
             action = "Track"
     else:
-        action = "Track*" if (technical_impact == "total" and mission_prevalence == "essential") else "Track"
+        action = "Track*" if (eff_impact == "total" and mission_prevalence == "essential") else "Track"
 
+    cvss_bit = f", CVSS={cvss:.1f}" if cvss is not None else ""
     return SSVCDecision(
         cve=cve.upper(),
         action=action,
         exploitation=exploitation,
         automatable=automatable,
-        technical_impact=technical_impact,
+        technical_impact=eff_impact,
         mission_prevalence=mission_prevalence,
         rationale=(
-            f"SSVC={action}: exploitation={exploitation} (KEV={in_cisa_kev}, EPSS={epss_score:.2f}, PoC={has_public_poc}), "
-            f"automatable={automatable}, impact={technical_impact}, mission={mission_prevalence}."
+            f"SSVC={action}: exploitation={exploitation} (KEV={in_cisa_kev}, EPSS={epss_score:.2f}, PoC={has_public_poc}{cvss_bit}), "
+            f"automatable={automatable}, impact={eff_impact}, mission={mission_prevalence}."
         ),
     )
 

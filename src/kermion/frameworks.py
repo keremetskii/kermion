@@ -169,8 +169,8 @@ def _build_builtin_frameworks() -> dict[str, AnalysisFrameworkSpec]:
             FrameworkDimension(
                 "victim",
                 "Victim / Targeting",
-                "Targeted industry vertical, geography, brand, or exposed asset scope.",
-                entity_types=[EntityType.CPE, EntityType.EMAIL],
+                "Targeted industry vertical, geography, brand, or victim-side vulnerable product scope.",
+                entity_types=[EntityType.EMAIL],
                 keyword_hints=["bank", "target", "victim", "sector", "europe", "czech", "finance"],
             ),
         ],
@@ -334,6 +334,10 @@ class FrameworkAnalyzer:
             raise ValueError(f"Investigation {investigation_id} not found.")
 
         entities = [e for e in store.get_investigation_entities(inv.id) if e.hygiene_status != HygieneAction.BLOCK]
+        rels = store.get_investigation_relationships(inv.id)
+        attacker_exposed_cpe_ids = {
+            r.target_entity_id for r in rels if r.rel_type.value == "exposes_cpe"
+        }
         fact_nodes = store.get_exploration_nodes(inv.id)
         all_fact_texts: list[str] = []
         for fn in fact_nodes:
@@ -347,11 +351,28 @@ class FrameworkAnalyzer:
 
         for dim in spec.dimensions:
             total_weight += dim.weight
-            matched_ents = [
-                f"{e.entity_type.value}:{e.canonical_value}"
-                for e in entities
-                if e.entity_type in dim.entity_types
-            ]
+            matched_ents: list[str] = []
+            for e in entities:
+                if e.entity_type not in dim.entity_types:
+                    continue
+                # Never misclassify attacker-infrastructure CPEs (e.g. OpenSSH on C2 VPS) or RDAP registrar abuse emails as Victims!
+                if spec.framework_id == "diamond_model" and dim.dimension_id == "victim":
+                    if e.entity_type == EntityType.CPE and (
+                        e.id in attacker_exposed_cpe_ids or (e.attributes or {}).get("source") == "shodan_internetdb"
+                    ):
+                        continue
+                    if e.entity_type == EntityType.EMAIL and (e.attributes or {}).get("role") == "rdap_contact":
+                        continue
+                matched_ents.append(f"{e.entity_type.value}:{e.canonical_value}")
+
+            # For Diamond Model Victim vertex, surface KEV-affected victim vendor/product when confirmed!
+            if spec.framework_id == "diamond_model" and dim.dimension_id == "victim":
+                for e in entities:
+                    if e.entity_type == EntityType.CVE and (e.attributes or {}).get("in_cisa_kev"):
+                        kv = (e.attributes or {}).get("kev_vendor") or ""
+                        kp = (e.attributes or {}).get("kev_product") or ""
+                        if kv or kp:
+                            matched_ents.append(f"affected_product:{kv} {kp} ({e.canonical_value})".strip())
             matched_facts = [
                 ft for ft in all_fact_texts
                 if dim.keyword_hints and any(kw.lower() in ft.lower() for kw in dim.keyword_hints)

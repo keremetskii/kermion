@@ -46,6 +46,11 @@ class InvestigationSummary:
     silent_overlaps: list[SilentOverlap] = field(default_factory=list)
     ach_evaluation: ACHEvaluation | None = None
     audit_chain_valid: bool = True
+    connectors_attempted: int = 0
+    connectors_succeeded: int = 0
+    connectors_failed: int = 0
+    worker_errors: list[dict[str, str]] = field(default_factory=list)
+    unexplored_remaining: int = 0
 
 
 class KermionEngine:
@@ -375,6 +380,10 @@ class KermionEngine:
 
         hygiene_interventions = 0
         policy_blocks = 0
+        connectors_attempted = 0
+        connectors_succeeded = 0
+        connectors_failed = 0
+        worker_errors: list[dict[str, str]] = []
         intents_run = inv.intents_executed
         hygiene_recorded_entities: set[str] = set()
 
@@ -505,6 +514,7 @@ class KermionEngine:
 
                 # Mark explored BEFORE/ON attempt so failing/blocked calls don't infinite-loop
                 self.store.mark_connector_explored(inv.id, entity.id, connector.name)
+                connectors_attempted += 1
 
                 try:
                     cached_res = None
@@ -556,6 +566,14 @@ class KermionEngine:
                                 tlp=inv.tlp_level,
                             )
                 except Exception as exc:
+                    connectors_failed += 1
+                    worker_errors.append(
+                        {
+                            "connector": connector.name,
+                            "target": entity.canonical_value,
+                            "error": str(exc)[:240],
+                        }
+                    )
                     self.store.append_audit(
                         event_type="worker_error",
                         actor=f"worker:{connector.name}",
@@ -588,6 +606,7 @@ class KermionEngine:
 
                 # Persist immutable SHA-256 receipt
                 self.store.save_receipt(receipt)
+                connectors_succeeded += 1
                 assessment = grade_claim_from_receipts([receipt])
 
                 fact_node = self.store.add_exploration_node(
@@ -680,6 +699,22 @@ class KermionEngine:
                 investigation_id=inv.id,
             )
 
+        # Count clean unexplored (entity, connector) pairs left in the active frontier
+        rem_frontier = self.store.get_active_slam_frontier(inv.id, max_hops=inv.max_hops)
+        unexplored_remaining = 0
+        for rem_ent, _, rem_explored in rem_frontier:
+            if rem_ent.hygiene_status != HygieneAction.ALLOW:
+                continue
+            rem_verdict = self.hygiene.evaluate(rem_ent.entity_type, rem_ent.canonical_value, rem_ent.attributes)
+            if rem_verdict.action != HygieneAction.ALLOW:
+                continue
+            is_int = rem_verdict.category == "internal_rfc1918_asset"
+            unexplored_remaining += sum(
+                1
+                for cname, c in self.connectors.items()
+                if c.supports(rem_ent.entity_type) and cname not in rem_explored and (not is_int or not c.is_external)
+            )
+
         chain_ok, _, _ = self.store.verify_audit_chain()
         return InvestigationSummary(
             investigation=inv,
@@ -690,6 +725,11 @@ class KermionEngine:
             policy_blocks=policy_blocks,
             silent_overlaps=overlaps,
             audit_chain_valid=chain_ok,
+            connectors_attempted=connectors_attempted,
+            connectors_succeeded=connectors_succeeded,
+            connectors_failed=connectors_failed,
+            worker_errors=worker_errors,
+            unexplored_remaining=unexplored_remaining,
         )
 
     def run_ach(

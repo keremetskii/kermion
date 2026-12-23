@@ -17,12 +17,52 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import re
 import secrets
 from typing import Any
 
-from .models import HygieneAction, TLPLevel, new_id, utcnow_iso
+from .hygiene import is_commercial_vps_asn
+from .models import EntityType, EvidenceReceipt, ExplorationNodeType, HygieneAction, TLPLevel, new_id, utcnow_iso
 from .reporting.generator import compile_factsheet_from_store
 from .storage import DualGraphStore
+
+
+_DREAMER_ZERO_HIT_RE = re.compile(
+    r"(?:returned\s+0\b|matched\s+0\b|0\s+pulse\(s\)|malicious=0,\s*suspicious=0|"
+    r"not\s+currently\s+listed|has\s+no\s+(?:passive|indexed)\s+record|returned\s+HTTP\s+40[134])",
+    re.I,
+)
+
+
+def _is_positive_corroborating_receipt(rec: EvidenceReceipt, fact_texts: list[str]) -> bool:
+    """Return True only if a receipt represents an untainted, non-empty corroborating hit."""
+    if rec.prompt_injection_hit:
+        return False
+    raw = rec.raw_payload if isinstance(rec.raw_payload, dict) else {}
+    if raw.get("status") in (401, 403, 404):
+        return False
+    if raw.get("in_cisa_kev") is False:
+        return False
+    if str(raw.get("query_status", "")).lower() in ("no_result", "no_results", "hash_not_found"):
+        return False
+    if "pulse_count" in raw and int(raw.get("pulse_count") or 0) == 0 and int(raw.get("pdns_count") or 0) == 0:
+        return False
+    if "total" in raw and int(raw.get("total") or 0) == 0:
+        return False
+    if "url_count" in raw and int(raw.get("url_count") or 0) == 0:
+        return False
+    if "count" in raw and int(raw.get("count") or 0) == 0:
+        return False
+    stats = raw.get("stats")
+    if (
+        isinstance(stats, dict)
+        and int(stats.get("malicious", 0) or 0) == 0
+        and int(stats.get("suspicious", 0) or 0) == 0
+    ):
+        return False
+    if fact_texts and all(_DREAMER_ZERO_HIT_RE.search(ft) for ft in fact_texts):
+        return False
+    return True
 
 
 MAX_DREAMER_PROPOSALS = 6
@@ -167,20 +207,56 @@ class DreamerReflector:
         receipts = self.store.get_investigation_receipts(investigation_id)
         entities = self.store.get_investigation_entities(investigation_id)
         lineage = self.store.get_entity_fact_lineage(investigation_id)
+        fact_nodes = self.store.get_exploration_nodes(investigation_id, ExplorationNodeType.FACT)
         receipt_by_id = {r.id: r for r in receipts}
+        node_to_receipt_id: dict[str, str] = {
+            fn.id: fn.evidence_receipt_id for fn in fact_nodes if fn.evidence_receipt_id
+        }
+        facts_by_receipt_sha: dict[str, list[Any]] = {}
+        for f in fs.facts:
+            if f.receipt_sha256:
+                facts_by_receipt_sha.setdefault(f.receipt_sha256, []).append(f)
+
+        def _entity_receipt_ids(ent_id: str) -> list[str]:
+            lin = lineage.get(ent_id, {})
+            rids: list[str] = list(lin.get("receipt_ids", []))
+            for nid in lin.get("node_ids", []):
+                rid = node_to_receipt_id.get(nid)
+                if rid and rid not in rids:
+                    rids.append(rid)
+            return rids
 
         # 1. Cross-source independent corroboration (`supports`)
+        # Exclude 0-hit / negative receipts and NEVER propose multi-tenant commercial VPS ASNs for IOC promotion!
         for ent in entities:
             if len(proposals) >= cap:
                 break
-            lin = lineage.get(ent.id, {})
-            rec_ids = lin.get("receipt_ids", [])
-            roots = {receipt_by_id[rid].root_origin_id for rid in rec_ids if rid in receipt_by_id}
-            if len(roots) >= 2 and ent.hygiene_status == HygieneAction.ALLOW:
-                fids = [f.id for f in fs.facts if ent.canonical_value.lower() in f.text.lower()][:2] or (
-                    [fs.facts[0].id] if fs.facts else []
-                )
+            if ent.hygiene_status != HygieneAction.ALLOW:
+                continue
+            if ent.entity_type == EntityType.ASN and is_commercial_vps_asn(
+                asn=ent.canonical_value,
+                org=str(ent.attributes.get("org", "") or ent.attributes.get("as_owner", "")),
+            ):
+                continue
+            if ent.entity_type == EntityType.CPE:
+                continue
+            rec_ids = _entity_receipt_ids(ent.id)
+            pos_roots: set[str] = set()
+            pos_fids: list[str] = []
+            for rid in rec_ids:
+                rec = receipt_by_id.get(rid)
+                if not rec:
+                    continue
+                rec_facts = facts_by_receipt_sha.get(rec.content_sha256, [])
+                if _is_positive_corroborating_receipt(rec, [rf.text for rf in rec_facts]):
+                    pos_roots.add(rec.root_origin_id)
+                    for rf in rec_facts:
+                        if rf.id not in pos_fids:
+                            pos_fids.append(rf.id)
+            if len(pos_roots) >= 2:
+                fids = pos_fids[:2] or [f.id for f in fs.facts if ent.canonical_value.lower() in f.text.lower()][:2]
                 excerpt = fact_by_id[fids[0]].text[:160] if fids and fids[0] in fact_by_id else ent.canonical_value
+                target_label = "corroborated infrastructure context" if ent.entity_type == EntityType.ASN else "high-confidence IOC promotion"
                 proposals.append(
                     DreamerProposal(
                         proposal_id=new_id()[:12],
@@ -188,7 +264,7 @@ class DreamerReflector:
                         relation_type="supports",
                         summary=(
                             f"Entity '{ent.canonical_value}' ({ent.entity_type.value}) is corroborated across "
-                            f"{len(roots)} independent root origins; candidate for high-confidence IOC promotion."
+                            f"{len(pos_roots)} independent positive root origins; candidate for {target_label}."
                         ),
                         source_fact_ids=fids,
                         verbatim_excerpt=excerpt,
@@ -201,8 +277,21 @@ class DreamerReflector:
                 break
             if ent.hygiene_status in (HygieneAction.BLOCK, HygieneAction.REROUTE):
                 hyg_facts = [f for f in fs.facts if f.source_name == "pivot_hygiene" and ent.canonical_value.lower() in f.text.lower()]
-                fids = [hyg_facts[0].id] if hyg_facts else ([fs.facts[0].id] if fs.facts else [])
-                excerpt = hyg_facts[0].text[:160] if hyg_facts else (ent.hygiene_reason or ent.canonical_value)[:160]
+                if hyg_facts:
+                    fids = [hyg_facts[0].id]
+                    excerpt = hyg_facts[0].text[:160]
+                else:
+                    # Match by direct mention OR exact anchored FACT/relationship lineage (never blindly attach unrelated [F1]!)
+                    mentioned = [f.id for f in fs.facts if ent.canonical_value.lower() in f.text.lower()][:2]
+                    if not mentioned:
+                        for rid in _entity_receipt_ids(ent.id):
+                            rec = receipt_by_id.get(rid)
+                            if rec:
+                                for rf in facts_by_receipt_sha.get(rec.content_sha256, []):
+                                    if rf.id not in mentioned:
+                                        mentioned.append(rf.id)
+                    fids = mentioned[:2]
+                    excerpt = (ent.hygiene_reason or ent.canonical_value)[:160]
                 proposals.append(
                     DreamerProposal(
                         proposal_id=new_id()[:12],
@@ -262,16 +351,21 @@ class DreamerReflector:
         for ov_note in fs.silent_overlaps:
             if len(proposals) >= cap:
                 break
-            fids = [f.id for f in fs.facts if f.source_name == "institutional_memory"][:1] or (
+            ov_str = (
+                f"{ov_note.get('entity')} (quality {ov_note.get('score')}) <-> {', '.join(ov_note.get('cases') or [])}"
+                if isinstance(ov_note, dict)
+                else str(ov_note)
+            )
+            fids = [f.id for f in fs.facts if f.source_name in ("kermion_institutional_memory", "institutional_memory")][:1] or (
                 [fs.facts[0].id] if fs.facts else []
             )
             proposals.append(
                 DreamerProposal(
                     proposal_id=new_id()[:12],
                     kind="candidate_fact",
-                    summary=f"Cross-campaign cluster review recommended: {ov_note}",
+                    summary=f"Cross-campaign cluster review recommended: {ov_str}",
                     source_fact_ids=fids,
-                    verbatim_excerpt=ov_note[:160],
+                    verbatim_excerpt=ov_str[:160],
                 )
             )
 
