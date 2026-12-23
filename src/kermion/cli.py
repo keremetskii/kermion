@@ -1574,5 +1574,96 @@ def init_cmd(
         click.echo(f"  - {w}")
 
 
+@main.command("ingest-telemetry")
+@click.argument("file_path", type=click.Path(exists=True))
+@click.option("--db", default=None, help="Optional Dual-Graph SQLite DB path to persist SHA-256 receipts & entities.")
+@click.option("--investigation-id", default=None, help="Existing investigation ID (creates a new case if omitted with --db).")
+@click.option("--tlp", type=click.Choice([t.value for t in TLPLevel]), default="AMBER")
+@click.option("--adapter", default=None, help="Optional explicit adapter override (sysmon_evtx_ocsf, zeek_suricata_eve, cloud_identity_audit, maco_sandbox_config, email_phishing_eml, tip_stix_misp).")
+@click.option("--json-out", is_flag=True, help="Output structured JSON.")
+def ingest_telemetry_cmd(
+    file_path: str,
+    db: str | None,
+    investigation_id: str | None,
+    tlp: str,
+    adapter: str | None,
+    json_out: bool,
+) -> None:
+    """Auto-detect & ingest multi-format telemetry (Sysmon/OCSF, Zeek/Suricata, CloudTrail, MACO/CAPE, .eml, STIX/MISP) (CF-097)."""
+    import json as _json
+
+    from .sidecar import SidecarInvestigationKernel
+    from .telemetry.universal_ingest import UniversalTelemetryEngine
+
+    eng = UniversalTelemetryEngine()
+    if db:
+        store = DualGraphStore(db)
+        try:
+            inv_id = investigation_id
+            if not inv_id:
+                opened = SidecarInvestigationKernel(store).open_investigation(
+                    title=f"Telemetry Ingest ({Path(file_path).name})",
+                    objective=f"Triage telemetry artifact {Path(file_path).name}",
+                    seed_value=Path(file_path).stem,
+                    tlp_level=TLPLevel(tlp),
+                )
+                inv_id = opened["investigation_id"]
+            out = eng.ingest_telemetry_file(
+                store=store,
+                investigation_id=inv_id,
+                file_path=file_path,
+                tlp_level=TLPLevel(tlp),
+                adapter_override=adapter,
+            )
+            click.echo(_json.dumps(out, indent=2, ensure_ascii=False))
+        finally:
+            store.close()
+        return
+
+    parsed = eng.parse_telemetry_file(file_path, adapter_override=adapter)
+    if json_out:
+        click.echo(_json.dumps(parsed.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        click.echo(f"Adapter:  {parsed.adapter} | Records: {parsed.record_count} | SHA-256: {parsed.file_sha256[:16]}...")
+        click.echo(f"Entities: {len(parsed.entities)} | Sensitive Tokens: {len(parsed.sensitive_tokens)}")
+        for f in parsed.facts:
+            click.echo(f"  - {f}")
+
+
+@main.command("query-telemetry")
+@click.argument("file_path", type=click.Path(exists=True))
+@click.option("--sql", default=None, help="Read-only SELECT/WITH SQL query over view 'telemetry'.")
+@click.option("--max-rows", default=50, type=int)
+def query_telemetry_cmd(file_path: str, sql: str | None, max_rows: int) -> None:
+    """Inspect schema or run strictly read-only DuckDB/SQLite SQL over large telemetry dumps (CF-096)."""
+    import json as _json
+
+    from .telemetry.universal_ingest import UniversalTelemetryEngine
+
+    eng = UniversalTelemetryEngine()
+    if not sql:
+        click.echo(_json.dumps(eng.inspect_dump(file_path).to_dict(), indent=2, ensure_ascii=False))
+    else:
+        click.echo(_json.dumps(eng.query_dump(file_path, sql, max_rows=max_rows).to_dict(), indent=2, ensure_ascii=False))
+
+
+@main.command("tradecraft")
+@click.option("--class", "class_id", default=None, help="Threat-class playbook ID (infostealer_ecosystem, rat_and_c2_frameworks, aitm_identity_phishing, edge_appliance_nday_apt).")
+@click.option("--family", default=None, help="Malware family search query (e.g. 'Lumma', 'Vidar 2.0', 'AsyncRAT', 'Cobalt Strike').")
+def tradecraft_cmd(class_id: str | None, family: str | None) -> None:
+    """Query evergreen Class-Level CTI Investigation Playbooks & Living 2024-2026 MACO Malware Registry (CF-098, CF-099)."""
+    import json as _json
+
+    from .tradecraft import TradecraftPlaybookLibrary
+
+    lib = TradecraftPlaybookLibrary()
+    if family:
+        click.echo(_json.dumps(lib.lookup_malware_family(family), indent=2, ensure_ascii=False))
+    elif class_id:
+        click.echo(_json.dumps(lib.get_playbook(class_id), indent=2, ensure_ascii=False))
+    else:
+        click.echo(_json.dumps(lib.list_playbooks(), indent=2, ensure_ascii=False))
+
+
 if __name__ == "__main__":
     main()

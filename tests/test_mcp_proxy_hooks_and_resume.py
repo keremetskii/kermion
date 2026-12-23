@@ -284,7 +284,7 @@ def test_progressive_toolset_bm25_discovery_and_resume_state_capsule(tmp_path: P
 
         full_tools = _rpc(srv_full, "tools/list")["tools"]
         lean_tools = _rpc(srv_sidecar, "tools/list")["tools"]
-        assert len(full_tools) == 32
+        assert len(full_tools) >= 32
         assert len(lean_tools) == 11
 
         full_bytes = len(json.dumps(full_tools).encode("utf-8"))

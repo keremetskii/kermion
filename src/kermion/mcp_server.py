@@ -68,10 +68,12 @@ from .reporting.generator import load_persisted_report_sections
 from .reporting.html_report import render_interactive_html_report
 from .sidecar import SidecarInvestigationKernel
 from .storage import DualGraphStore
+from .telemetry.universal_ingest import UniversalTelemetryEngine
+from .tradecraft import TradecraftPlaybookLibrary
 from .vti.poc_vetter import FakePoCScanner
 
 
-SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.4.0"}
+SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.5.0"}
 
 # Progressive Tool Disclosure profiles (CF-082, inspired by ARTEX toolcatalog.go + toolrag.go):
 # Cuts Turn-0 MCP schema context tax by ~65% when paired with commercial GTIG/SIEM/OpenCTI MCPs.
@@ -749,6 +751,77 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
+    {
+        "name": "inspect_telemetry_dump",
+        "description": "Inspect schema, row count, detected security adapter, sample rows, and recommended SQL queries for ANY local telemetry dump (.parquet, .jsonl, .ndjson, .json, .csv, .tsv, .sqlite, .gz, .eml) out-of-core via DuckDB.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file_path": {"type": "string", "description": "Path to local telemetry file."},
+                "max_sample_rows": {"type": "integer", "default": 3, "minimum": 1, "maximum": 10},
+            },
+            "required": ["file_path"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "query_telemetry_dump",
+        "description": "Execute a strictly read-only DuckDB/SQLite SQL triage query (SELECT/WITH over view 'telemetry') on large Parquet/JSONL/CSV/TSV/SQLite/.gz dumps without blowing RAM or LLM context.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file_path": {"type": "string"},
+                "sql": {"type": "string", "description": "Read-only SELECT/WITH SQL query against table/view 'telemetry' (COPY/ATTACH/LOAD/DDL/DML blocked)."},
+                "max_rows": {"type": "integer", "default": 50, "minimum": 1, "maximum": 500},
+            },
+            "required": ["file_path", "sql"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "ingest_telemetry_file",
+        "description": "Auto-detect and ingest security telemetry (Sysmon/EVTX/OCSF, Zeek/Suricata EVE, AWS CloudTrail/GCP/Entra ID, CCCS MACO + CAPE/Triage malware configs, RFC 5322 .eml phishing, STIX 2.1/MISP) into Dual-Graph with ML quarantine, Pivot Hygiene, Bell-LaPadula registration, and immutable SHA-256 receipts.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "file_path": {"type": "string"},
+                "tlp": {"type": "string", "enum": ["CLEAR", "GREEN", "AMBER", "AMBER+STRICT", "RED"], "default": "AMBER"},
+                "adapter_override": {
+                    "type": "string",
+                    "enum": ["sysmon_evtx_ocsf", "zeek_suricata_eve", "cloud_identity_audit", "maco_sandbox_config", "email_phishing_eml", "tip_stix_misp"],
+                },
+            },
+            "required": ["investigation_id", "file_path"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "get_investigation_playbook",
+        "description": "Retrieve a structured evergreen Class-Level CTI Investigation Playbook (infostealer_ecosystem, rat_and_c2_frameworks, aitm_identity_phishing, edge_appliance_nday_apt) with decision trees, expected telemetry adapters, pivot hierarchies, trap warnings, falsification checklists, starter ACH hypotheses, and linked 2024-2026 malware families.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "class_id": {"type": "string", "description": "Threat class ID (or omit to list all available playbooks)."},
+                "include_families": {"type": "boolean", "default": True},
+            },
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "lookup_malware_family",
+        "description": "Query Kermion's Living 2024-2026 MACO Malware Family Registry (LummaC2, Vidar 2.0, Stealc, Rhadamanthys, ACR/Amatera, RedLine, AsyncRAT, Remcos, Cobalt Strike, Sliver, Havoc, Evilginx3, Tycoon2FA) with recent changes, MACO config fields, high-signal pivots, attribution traps, and 180-day freshness warnings.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Family name, alias, or keyword (e.g. 'Lumma', 'Vidar 2.0', 'EtherHiding', 'Cobalt Strike', 'AsyncRAT')."},
+                "threat_class": {"type": "string", "description": "Optional threat class filter."},
+                "limit": {"type": "integer", "default": 5, "minimum": 1, "maximum": 20},
+            },
+            "required": ["query"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 
@@ -823,6 +896,8 @@ class KermionMCPServer:
         self.hypothesis_orchestrator = HypothesisDrivenACHOrchestrator()
         self.fingerprinter = InfraFingerprintEngine()
         self.sidecar = SidecarInvestigationKernel(store=store)
+        self.universal_telemetry = UniversalTelemetryEngine()
+        self.tradecraft = TradecraftPlaybookLibrary()
 
     def _is_tlp_visible(self, item_tlp: TLPLevel) -> bool:
         return TLP_RANK[item_tlp] <= TLP_RANK[self.tlp_max]
@@ -2008,6 +2083,55 @@ class KermionMCPServer:
                     "matches": matches,
                 }
             )
+
+        if name == "inspect_telemetry_dump":
+            insp = self.universal_telemetry.inspect_dump(
+                str(args["file_path"]),
+                max_sample_rows=int(args.get("max_sample_rows", 3)),
+            )
+            return self._ok(insp.to_dict())
+
+        if name == "query_telemetry_dump":
+            qres = self.universal_telemetry.query_dump(
+                str(args["file_path"]),
+                str(args["sql"]),
+                max_rows=int(args.get("max_rows", 50)),
+            )
+            return self._ok(qres.to_dict())
+
+        if name == "ingest_telemetry_file":
+            inv_id = str(args["investigation_id"])
+            inv = self.store.get_investigation(inv_id)
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            tlp = TLPLevel(str(args.get("tlp") or inv.tlp_level.value))
+            out_ing = self.universal_telemetry.ingest_telemetry_file(
+                store=self.store,
+                investigation_id=inv.id,
+                file_path=str(args["file_path"]),
+                tlp_level=tlp,
+                adapter_override=str(args["adapter_override"]) if args.get("adapter_override") else None,
+            )
+            return self._ok(out_ing)
+
+        if name == "get_investigation_playbook":
+            cid = str(args.get("class_id") or "").strip()
+            if not cid:
+                return self._ok({"playbooks": self.tradecraft.list_playbooks()})
+            return self._ok(
+                self.tradecraft.get_playbook(
+                    cid,
+                    include_families=bool(args.get("include_families", True)),
+                )
+            )
+
+        if name == "lookup_malware_family":
+            hits = self.tradecraft.lookup_malware_family(
+                str(args.get("query") or ""),
+                threat_class=str(args["threat_class"]) if args.get("threat_class") else None,
+                limit=int(args.get("limit", 5)),
+            )
+            return self._ok({"query": str(args.get("query") or ""), "count": len(hits), "families": hits})
 
         return self._err(f"Unknown tool: {name}")
 
