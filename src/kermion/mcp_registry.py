@@ -293,36 +293,41 @@ class SensitiveValueIndex:
         if defanged != low:
             self._put_encoded(defanged, low, "defanged", tlp)
 
-        # Standard Base64 (padded & unpadded) + URL-safe Base64 (unpadded)
-        b64_std = base64.b64encode(raw_bytes).decode("ascii").lower()
-        self._put_encoded(b64_std, low, "base64", tlp)
-        b64_nopad = b64_std.rstrip("=")
-        if len(b64_nopad) >= 6:
-            self._put_encoded(b64_nopad, low, "base64", tlp)
-        b64_url = base64.urlsafe_b64encode(raw_bytes).decode("ascii").lower().rstrip("=")
-        if len(b64_url) >= 6 and b64_url != b64_nopad:
-            self._put_encoded(b64_url, low, "urlsafe_base64", tlp)
+        # Standard Base64 (padded & unpadded) + URL-safe Base64 + Hex across lowercase, uppercase & original-case
+        case_variants: list[str] = [low]
+        upper = clean.upper()
+        if upper != low:
+            case_variants.append(upper)
+        if clean not in case_variants:
+            case_variants.append(clean)
 
-        # Also preserve original-case Base64 if caller mixed case (e.g., Finance-DB.corp.internal)
-        if clean != low:
-            orig_b64 = base64.b64encode(clean.encode("utf-8")).decode("ascii").lower().rstrip("=")
-            if len(orig_b64) >= 6:
-                self._put_encoded(orig_b64, low, "base64", tlp)
-
-        # Hex encoding
-        hex_tok = raw_bytes.hex().lower()
-        if len(hex_tok) >= 8:
-            self._put_encoded(hex_tok, low, "hex", tlp)
+        for variant in case_variants:
+            v_bytes = variant.encode("utf-8")
+            b64_std = base64.b64encode(v_bytes).decode("ascii").lower()
+            self._put_encoded(b64_std, low, "base64", tlp)
+            b64_nopad = b64_std.rstrip("=")
+            if len(b64_nopad) >= 6:
+                self._put_encoded(b64_nopad, low, "base64", tlp)
+            b64_url = base64.urlsafe_b64encode(v_bytes).decode("ascii").lower().rstrip("=")
+            if len(b64_url) >= 6 and b64_url != b64_nopad:
+                self._put_encoded(b64_url, low, "urlsafe_base64", tlp)
+            hex_tok = v_bytes.hex().lower()
+            if len(hex_tok) >= 8:
+                self._put_encoded(hex_tok, low, "hex", tlp)
 
     def inspect_arguments(self, arguments: dict[str, Any]) -> tuple[TLPLevel, list[dict[str, str]]]:
-        """Return (highest_tlp, list of masked leak findings) across raw and URL-decoded views."""
+        """Return (highest_tlp, list of masked leak findings) across raw, zero-width-stripped, and URL-decoded views."""
         serialized = json.dumps(arguments, ensure_ascii=False)
+        # Strip zero-width/invisible formatting characters to block Unicode smuggling bypasses (`\u200b`, `\ufeff`, etc.)
+        zw_stripped = re.sub(r"[\u200b-\u200f\u2060\ufeff\u00ad]", "", serialized)
         low_raw = serialized.lower()
+        low_zw = zw_stripped.lower()
         # Decode up to 2 rounds of URL-encoding to catch `%252e` double-encoding tricks
-        low_unq1 = unquote_plus(serialized).lower()
+        low_unq1 = unquote_plus(zw_stripped).lower()
         low_unq2 = unquote(low_unq1).lower()
         views = [
             ("raw", low_raw),
+            ("zw_stripped", low_zw),
             ("url_decoded", low_unq1),
             ("url_decoded_2x", low_unq2),
         ]
