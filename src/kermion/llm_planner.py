@@ -17,8 +17,10 @@ import re
 from typing import Any
 
 from .ach import ACHEngine, ACHEvaluation, ACHEvidenceItem, ACHHypothesis
+from .hypothesis_loop import HypothesisDrivenACHOrchestrator
 from .llm import LLMRouter
 from .models import ACHRating, EntityRecord, ExplorationNodeType, HygieneAction, TLPLevel
+from .rsi import RSILessonStore
 from .storage import DualGraphStore
 
 
@@ -75,9 +77,15 @@ def _select_high_signal_facts(store: DualGraphStore, investigation_id: str, limi
 class AutonomousLLMPlanner:
     """Strategist Agent that steers Kermion's Dual-Graph frontier & spawns Devil's Advocate ACH."""
 
-    def __init__(self, router: LLMRouter) -> None:
+    def __init__(self, router: LLMRouter, rsi_mode: str | None = None) -> None:
         self.router = router
+        self.rsi_mode = rsi_mode
         self.ach_engine = ACHEngine()
+        self.hypothesis_orchestrator = HypothesisDrivenACHOrchestrator(ach_engine=self.ach_engine)
+
+    def get_telemetry_summary(self) -> dict[str, Any]:
+        """Return size-only prompt, cache-hit, and latency telemetry from the attached LLMRouter."""
+        return self.router.telemetry.summary()
 
     def choose_next_intent(
         self,
@@ -91,6 +99,18 @@ class AutonomousLLMPlanner:
         inv = store.get_investigation(investigation_id)
         if not inv:
             return None
+
+        # Run deterministic ACH + Information-Gain Gap analysis BEFORE asking the LLM!
+        hyp_step = self.hypothesis_orchestrator.assess_and_propose_step(
+            store, inv.id, frontier_candidates=candidates
+        )
+        # Retrieve evidence-gated RSI prior outcomes under configured mode (off | shadow | inject)
+        rsi_store = RSILessonStore(store=store)
+        rsi_block, _, _ = rsi_store.select_and_render_block(
+            investigation_id=inv.id,
+            context_query=f"{inv.objective} {inv.seed_value}",
+            mode=self.rsi_mode,
+        )
 
         hints = [
             h.content.get("hint", "")
@@ -121,7 +141,7 @@ class AutonomousLLMPlanner:
                 break
             idx_rr += 1
 
-        # Build compact, intent-scoped projection WITH collected evidence & working hypotheses!
+        # Build compact, intent-scoped projection WITH collected evidence, working hypotheses & ACH gaps!
         cand_view = [
             {
                 "entity_type": ent.entity_type.value,
@@ -134,11 +154,11 @@ class AutonomousLLMPlanner:
         ]
 
         sys_prompt = (
-            "You are the Kermion Hypothesis-Driven CTI Strategist. Reason strictly from the collected facts "
-            "and current working hypotheses to identify the biggest evidence gap, then pick the SINGLE highest-value "
-            "next passive pivot `(entity_value, connector_name)` that best tests or falsifies your working hypothesis. "
-            "Prioritize connectors likely to yield infrastructure/campaign links (alienvault_otx, shodan_api, virustotal_passive, "
-            "rdap, doh, cisa_kev, first_epss) over empty sources. "
+            "You are the Kermion Hypothesis-Driven CTI Strategist. Reason strictly from the collected facts, "
+            "live ACH tie/margin status, and ranked Information-Gain Gaps to pick the SINGLE highest-value "
+            "next passive pivot `(entity_value, connector_name)` that best falsifies competing hypotheses. "
+            "Prioritize connectors likely to yield independent infrastructure/campaign links (alienvault_otx, shodan_api, "
+            "virustotal_passive, rdap, doh, cisa_kev, first_epss) over empty sources. "
             "Respond ONLY with valid JSON: "
             '{"working_hypothesis": "concise current theory grounded in facts", '
             '"evidence_gap": "what single question this pivot answers", '
@@ -149,6 +169,13 @@ class AutonomousLLMPlanner:
                 "objective": inv.objective,
                 "analyst_hints": hints,
                 "prior_working_hypotheses": prior_hyps,
+                "live_ach_status": {
+                    "is_tie": hyp_step.is_tie,
+                    "margin": hyp_step.margin,
+                    "confidence_cap": hyp_step.confidence_cap,
+                    "unique_root_origins": hyp_step.unique_root_origins,
+                    "top_gaps": [g.to_dict() for g in hyp_step.gaps[:3]],
+                },
                 "collected_high_signal_facts": high_signal_facts,
                 "budget_remaining": max(0, inv.max_intents - inv.intents_executed),
                 "candidates": cand_view,
@@ -157,7 +184,14 @@ class AutonomousLLMPlanner:
         )
 
         try:
-            resp = self.router.complete(sys_prompt, user_prompt, tlp=inv.tlp_level, role="fast")
+            # Keep `sys_prompt` byte-identical for KV cache hits; pass dynamic RSI block in `system_dynamic_tail`
+            resp = self.router.complete(
+                sys_prompt,
+                user_prompt,
+                tlp=inv.tlp_level,
+                role="fast",
+                system_dynamic_tail=rsi_block or None,
+            )
             parsed = _extract_json_block(resp.text)
             if parsed.get("stop_investigation") is True:
                 return PlannedIntentDecision(
@@ -183,7 +217,20 @@ class AutonomousLLMPlanner:
         except Exception:
             pass
 
-        # Deterministic safe fallback: highest Pivot Quality Score candidate
+        # Deterministic safe fallback: prefer ACH gap-breaking pivot if valid, else top Pivot Quality Score
+        if hyp_step.recommended_entity and hyp_step.recommended_connector:
+            for ent, _, conns in candidates:
+                if ent.canonical_value == hyp_step.recommended_entity and hyp_step.recommended_connector in conns:
+                    return PlannedIntentDecision(
+                        entity_value=ent.canonical_value,
+                        connector_name=hyp_step.recommended_connector,
+                        rationale=hyp_step.recommended_rationale,
+                        working_hypothesis=(
+                            hyp_step.ach.leading_hypothesis.statement if hyp_step.ach.leading_hypothesis else ""
+                        ),
+                        evidence_gap=hyp_step.gaps[0].question if hyp_step.gaps else "",
+                    )
+
         top_ent, _, top_conns = candidates[0]
         return PlannedIntentDecision(
             entity_value=top_ent.canonical_value,

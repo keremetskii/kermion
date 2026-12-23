@@ -28,6 +28,7 @@ from .connectors.tier1_osint import build_all_configured_connectors
 from .dreamer import DreamerReflector
 from .engine import KermionEngine
 from .env import load_dotenv_if_present
+from .evidence_bundle import export_evidence_bundle_zip, verify_evidence_bundle_zip
 from .exporters import (
     export_attack_navigator_layer,
     export_detection_scaffolds,
@@ -36,6 +37,7 @@ from .exporters import (
 )
 from .frameworks import FrameworkAnalyzer
 from .hygiene import PivotHygieneEngine
+from .hypothesis_loop import HypothesisDrivenACHOrchestrator
 from .knowledge import KnowledgePack
 from .mcp_registry import TLP_RANK
 from .models import ACHRating, EntityType, HygieneAction, PAPMode, TLPLevel
@@ -322,6 +324,32 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
+    {
+        "name": "propose_hypothesis_driven_step",
+        "description": "Evaluate competing ACH hypotheses from stored [F#] facts, identify ties/Linchpins and ranked Information-Gain Gaps, and recommend the highest-value next passive pivot.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+            },
+            "required": ["investigation_id"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "export_evidence_bundle",
+        "description": "Export a self-verifying offline ZIP evidence bundle (reports, STIX 2.1, audit ledger, SHA-256 receipts) and immediately verify it in-place.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "out_zip": {"type": "string", "description": "Destination .zip file path."},
+                "style_id": {"type": "string", "default": "campaign_attribution"},
+            },
+            "required": ["investigation_id", "out_zip"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
 ]
 
 
@@ -381,6 +409,7 @@ class KermionMCPServer:
         self.trace_analyzer = AdversarialAgentTraceAnalyzer()
         self.knowledge = KnowledgePack()
         self.dreamer = DreamerReflector(store=store)
+        self.hypothesis_orchestrator = HypothesisDrivenACHOrchestrator()
 
     def _is_tlp_visible(self, item_tlp: TLPLevel) -> bool:
         return TLP_RANK[item_tlp] <= TLP_RANK[self.tlp_max]
@@ -963,6 +992,32 @@ class KermionMCPServer:
             max_p = int(args.get("max_proposals", 6))
             batch = self.dreamer.reflect(inv.id, use_llm=False, max_proposals=max_p)
             return self._ok(batch.to_dict())
+
+        if name == "propose_hypothesis_driven_step":
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            step = self.hypothesis_orchestrator.assess_and_propose_step(self.store, inv.id)
+            return self._ok(step.to_dict())
+
+        if name == "export_evidence_bundle":
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            out_zip = str(args["out_zip"])
+            style_id = str(args.get("style_id", "campaign_attribution"))
+            exp = export_evidence_bundle_zip(self.store, inv.id, out_zip, style_id=style_id)
+            ver = verify_evidence_bundle_zip(exp.zip_path, expected_archive_sha256=exp.archive_sha256)
+            return self._ok(
+                {
+                    "zip_path": str(exp.zip_path),
+                    "archive_sha256": exp.archive_sha256,
+                    "total_bytes": exp.total_bytes,
+                    "entries_checked": ver.entries_checked,
+                    "receipts_checked": ver.receipts_checked,
+                    "verified": ver.ok,
+                }
+            )
 
         return self._err(f"Unknown tool: {name}")
 

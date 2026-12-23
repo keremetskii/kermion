@@ -1061,5 +1061,26 @@ def rsi_lessons_cmd(
         store.close()
 
 
+@main.command("hypothesis-loop")
+@click.argument("investigation_id")
+@click.option("--db", default="kermion_data/kermion.db", help="Path to Kermion SQLite DB.")
+@click.option("--json-out", is_flag=True, help="Output structured JSON ACH gap proposal.")
+def hypothesis_loop_cmd(investigation_id: str, db: str, json_out: bool) -> None:
+    """Run active ACH competing-hypothesis assessment and rank Information-Gain Gaps for the next pivot."""
+    import json as _json
+
+    from .hypothesis_loop import HypothesisDrivenACHOrchestrator
+
+    store = DualGraphStore(db)
+    try:
+        step = HypothesisDrivenACHOrchestrator().assess_and_propose_step(store, investigation_id)
+        if json_out:
+            click.echo(_json.dumps(step.to_dict(), indent=2))
+        else:
+            click.echo(step.to_markdown())
+    finally:
+        store.close()
+
+
 if __name__ == "__main__":
     main()

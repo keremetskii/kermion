@@ -158,6 +158,7 @@ def export_evidence_bundle_zip(
     ach: ACHEvaluation | None = None,
     style_id: str = "campaign_attribution",
     write_sha256_sidecar: bool = False,
+    telemetry_summary: dict[str, Any] | None = None,
 ) -> BundleExportResult:
     """Export a self-verifying ZIP evidence bundle for an investigation."""
     inv = store.get_investigation(investigation_id)
@@ -206,6 +207,8 @@ def export_evidence_bundle_zip(
         "bundle_stix21.json": _pretty_json_bytes(stix_bundle),
         "audit_ledger.json": _pretty_json_bytes(audit_payload),
     }
+    if telemetry_summary is not None:
+        members["llm_telemetry.json"] = _pretty_json_bytes(telemetry_summary)
 
     for rec in receipts:
         rdir = _safe_receipt_dir_name(rec.id)
