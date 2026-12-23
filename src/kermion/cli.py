@@ -654,7 +654,7 @@ def trace_scan_cmd(trace_file: str, out: str | None, db: str | None) -> None:
 @click.option(
     "--track",
     type=click.Choice(
-        ["all", "prompt_injection", "ioc_extraction", "pivot_hygiene", "replay", "sidecar_ablation", "external_noisy"]
+        ["all", "prompt_injection", "ioc_extraction", "pivot_hygiene", "replay", "sidecar_ablation", "misuse_evasion", "external_noisy"]
     ),
     default="all",
     help="Evaluation track to execute.",
@@ -750,6 +750,25 @@ def eval_cmd(track: str, profile: str, stage2_llm: str | None, fmt: str, out: st
         else:
             click.echo(rendered)
         if rep_e.sidecar.scenarios_passed < rep_e.sidecar.scenarios_total:
+            raise SystemExit(1)
+        return
+
+    if track == "misuse_evasion":
+        import json as _json
+
+        from .evals import run_misuse_evasion_benchmark
+
+        rep_f = run_misuse_evasion_benchmark()
+        rendered = _json.dumps(rep_f.to_dict(), indent=2, ensure_ascii=False) if fmt == "json" else rep_f.to_markdown()
+        if out:
+            out_path = Path(out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered, encoding="utf-8")
+            click.echo(f"Wrote Track F misuse evasion scorecard -> {out_path.resolve()}")
+        else:
+            click.echo(rendered)
+        tier2 = next((t for t in rep_f.tiers if t.tier_id == "tier2_cross_account_sharding"), None)
+        if tier2 is None or tier2.fpr_hard_negatives > 0.0 or tier2.recall_r1_to_r5 < 0.90:
             raise SystemExit(1)
         return
 
@@ -1218,6 +1237,56 @@ def fingerprint_cmd(
         click.echo(f"[{m.confidence_score}/100] {m.family} ({m.category}) | ATT&CK: {', '.join(m.mitre_attack_ids)}")
         click.echo(f"  Signals: {'; '.join(m.matched_signals)}")
         click.echo(f"  Next pivots: {', '.join(m.recommended_pivots)}")
+
+
+@main.command("scan-misuse-trajectory")
+@click.argument("trace_path", type=click.Path(exists=True))
+@click.option("--db", default=None, help="Optional Dual-Graph SQLite DB path to ingest alerts as SHA-256 receipts.")
+@click.option("--out", default=None, help="Optional output path for Markdown or JSON report.")
+@click.option("--json-out", is_flag=True, help="Output structured JSON report.")
+@click.option("--disable-sharding", is_flag=True, help="Run Tier-1 per-session trajectory only (disable cross-account sharding graph).")
+def scan_misuse_trajectory_cmd(
+    trace_path: str,
+    db: str | None,
+    out: str | None,
+    json_out: bool,
+    disable_sharding: bool,
+) -> None:
+    """Analyze multi-turn / multi-account AI prompt telemetry for kill-chain escalation & Sybil sharding (CF-079)."""
+    import json as _json
+
+    from .packs.misuse_trajectory import MisuseTrajectoryEngine, ingest_misuse_trajectory_to_dual_graph
+
+    engine = MisuseTrajectoryEngine(enable_cross_account_sharding=not disable_sharding)
+    ds_id, events = engine.load_events_file(trace_path)
+    report = engine.analyze(events, dataset_id=ds_id)
+    rendered = _json.dumps(report.to_dict(), indent=2, ensure_ascii=False) if json_out else report.to_markdown()
+
+    if db:
+        store = DualGraphStore(db)
+        try:
+            k_eng = KermionEngine(store=store)
+            inv = k_eng.start_investigation(
+                title=f"Frontier AI Misuse Trajectory ({ds_id})",
+                objective="Detect multi-turn cyber kill-chain escalation and cross-account task sharding.",
+                seed_type=EntityType.CAMPAIGN,
+                seed_value=ds_id,
+            )
+            bridged = ingest_misuse_trajectory_to_dual_graph(store, inv.id, report)
+            click.echo(
+                f"Ingested into Dual-Graph ({inv.id[:8]}): receipts={bridged['receipts_minted']}, "
+                f"entities={bridged['entities_linked']}, facts={bridged['facts_added']}"
+            )
+        finally:
+            store.close()
+
+    if out:
+        out_p = Path(out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(rendered, encoding="utf-8")
+        click.echo(f"Wrote misuse trajectory forensics ({report.highest_fsf_tier}) -> {out_p.resolve()}")
+    else:
+        click.echo(rendered)
 
 
 if __name__ == "__main__":

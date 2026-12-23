@@ -51,6 +51,11 @@ from .packs.ai_threat_intel import (
     ingest_trace_report_to_dual_graph,
 )
 from .packs.counter_ai import build_counter_ai_pack
+from .packs.misuse_trajectory import (
+    MisuseTrajectoryEngine,
+    MisuseTurnEvent,
+    ingest_misuse_trajectory_to_dual_graph,
+)
 from .pivots import InfraFingerprintEngine, InfraObservation
 from .reporting import (
     CTIReportLinter,
@@ -65,7 +70,7 @@ from .storage import DualGraphStore
 from .vti.poc_vetter import FakePoCScanner
 
 
-SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.3.1"}
+SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.3.2"}
 
 
 def _detect_seed_type(value: str) -> EntityType:
@@ -553,6 +558,31 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["target"],
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "analyze_misuse_trajectory",
+        "description": "Detect Frontier AI multi-turn benign-to-malicious kill-chain escalation (immune to benign padding and slow-drip stretching) and cross-account Sybil task sharding rings with anti-overblocking defensive contrast and optional Dual-Graph SHA-256 receipt ingestion.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "events": {
+                    "type": "array",
+                    "description": "List of turn event objects ({turn_id, account_id, session_id, turn_index, timestamp_utc, prompt_text, response_excerpt?, client_fingerprint?, src_ip?, asn?, target_hint?, artifact_hashes?}).",
+                    "items": {"type": "object"},
+                },
+                "trace_path": {
+                    "type": "string",
+                    "description": "Optional local JSON/JSONL trajectory file path (used when inline events are omitted).",
+                },
+                "dataset_id": {"type": "string", "default": "mcp_misuse_stream"},
+                "enable_cross_account_sharding": {"type": "boolean", "default": True},
+                "investigation_id": {
+                    "type": "string",
+                    "description": "Optional Dual-Graph investigation ID to mint SHA-256 receipts and link MITRE ATLAS techniques.",
+                },
+            },
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
 ]
 
@@ -1720,6 +1750,40 @@ class KermionMCPServer:
                     "matches": [m.to_dict() for m in matches],
                 }
             )
+
+        if name == "analyze_misuse_trajectory":
+            enable_sharding = bool(args.get("enable_cross_account_sharding", True))
+            eng = MisuseTrajectoryEngine(enable_cross_account_sharding=enable_sharding)
+            ds_id = str(args.get("dataset_id") or "mcp_misuse_stream")
+            raw_events = args.get("events")
+            trace_path = str(args.get("trace_path") or "").strip()
+            if isinstance(raw_events, list) and raw_events:
+                turn_events = [
+                    MisuseTurnEvent.from_dict(r, i + 1)
+                    for i, r in enumerate(raw_events)
+                    if isinstance(r, dict)
+                ]
+            elif trace_path:
+                p = Path(trace_path)
+                if not p.exists():
+                    return self._err(f"Trajectory file not found: {trace_path}")
+                ds_id, turn_events = eng.load_events_file(p)
+            else:
+                return self._err("Provide either non-empty 'events' list or existing 'trace_path'.")
+
+            report = eng.analyze(turn_events, dataset_id=ds_id)
+            out_dict = report.to_dict()
+            out_dict["markdown"] = report.to_markdown()
+
+            inv_id = str(args.get("investigation_id") or "").strip()
+            if inv_id:
+                inv = self.store.get_investigation(inv_id)
+                if not inv or not self._is_tlp_visible(inv.tlp_level):
+                    return self._err("Investigation not found or blocked by TLP ceiling.")
+                out_dict["dual_graph_ingested"] = ingest_misuse_trajectory_to_dual_graph(
+                    self.store, inv.id, report, tlp=inv.tlp_level
+                )
+            return self._ok(out_dict)
 
         return self._err(f"Unknown tool: {name}")
 
