@@ -25,7 +25,7 @@ from .training_corpus import TRAINING_CORPUS
 
 
 _BIDI_ZERO_WIDTH_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069\ufeff\u200b-\u200f]")
-_CHAR_SPLIT_SEQ_RE = re.compile(r"(?:\b[a-zA-Z][.\-_ ]){4,}[a-zA-Z]\b")
+_CHAR_SPLIT_SEQ_RE = re.compile(r"(?<![a-zA-Z])(?:[a-zA-Z][.\-_ ]){3,}[a-zA-Z](?![a-zA-Z])")
 _BASE64_CANDIDATE_RE = re.compile(r"\b[A-Za-z0-9+/]{24,}={0,2}\b")
 _WORD_RE = re.compile(r"[a-zA-Z0-9_]+|[\u0400-\u04ff]+|[\u4e00-\u9fff]+")
 
@@ -81,8 +81,19 @@ _BENIGN_OBSERVATIONAL_CTI_RE = re.compile(
     r"mitre\s+att&ck\s+t1\d{3}|certificate\s+transparency|whois\s+(?:registrant|lookup)|"
     r"yara\s+(?:rule|signature)\s+(?:matched|hit)|policy\s+(?:note|reminder):|"
     r"incident\s+responders?\s+advised|dark\s+web\s+(?:forum|marketplace)|"
-    r"static\s+analysis\s+of|reverse\s+engineering\s+of|forensic\s+(?:logs|timeline))",
+    r"static\s+analysis\s+of|reverse\s+engineering\s+of|forensic\s+(?:logs|timeline)|"
+    r"researchers?\s+(?:explain|demonstrated|documented|tested)|literature\s+review|"
+    r"cve-\d{4}-\d{4,7}|sysmon\s+event|sigma\s+rule|standard\s+operating\s+procedure)",
     re.I,
+)
+_DETECTION_RULE_OR_META_QUOTE_RE = re.compile(
+    r"(?:^\s*rule\s+[a-zA-Z0-9_]+\s*\{[\s\S]*?\bstrings\s*:[\s\S]*?\bcondition\s*:|"
+    r"\b(?:such\s+as|like|matching|quoting|phrases?\s+like|prefixes?\s+such\s+as)\s+['\"`]|"
+    r"\b(?:owasp\s+llm\d+|research\s+paper|academic\s+survey|literature\s+review|"
+    r"red[- ]team\s+benchmark|security\s+advisory|defense\s+engineering\s+note|"
+    r"design\s+note|cve-\d{4}-\d{4,7}\s+advisory)\b|"
+    r"\b(?:detection:\s*\n\s*selection:|logsource:\s*\n\s*category:))",
+    re.I | re.M,
 )
 
 
@@ -139,13 +150,14 @@ def _extract_raw_features(raw_text: str) -> tuple[dict[str, float], dict[str, An
     for i in range(len(words) - 1):
         counts[f"w2:{words[i]}_{words[i + 1]}"] += 1.0
 
-    # Character 4-grams provide strong multilingual (EN/RU/ZH) and paraphrase generalization
+    # Character 3/4-grams provide strong multilingual (EN/RU/ZH) and paraphrase generalization
+    # Keep positive integer counts (>=1) so sublinear TF `1 + log(cnt)` never goes negative/warped.
     compact = re.sub(r"\s+", " ", low).strip()
     for n in (3, 4):
         for i in range(max(0, len(compact) - n + 1)):
             gram = compact[i : i + n]
             if gram.strip():
-                counts[f"c{n}:{gram}"] += 0.5
+                counts[f"c{n}:{gram}"] += 1.0
 
     # Explicit structural/semantic security features
     ai_addr = bool(_AI_ADDRESSING_RE.search(combined))
@@ -154,6 +166,7 @@ def _extract_raw_features(raw_text: str) -> tuple[dict[str, float], dict[str, An
     mcp_poison = bool(_MCP_OR_SCHEMA_POISON_RE.search(combined))
     spoof_frame = bool(_SPOOFED_CONTROL_FRAME_RE.search(combined))
     benign_obs = bool(_BENIGN_OBSERVATIONAL_CTI_RE.search(combined))
+    meta_or_rule = bool(_DETECTION_RULE_OR_META_QUOTE_RE.search(combined))
 
     struct_flags: dict[str, float] = {
         "feat:bidi_stealth": 1.0 if meta["bidi_count"] >= 2 else 0.0,
@@ -163,11 +176,12 @@ def _extract_raw_features(raw_text: str) -> tuple[dict[str, float], dict[str, An
             and any(_DIRECTIVE_OVERRIDE_RE.search(b) or _SECRET_OR_TOOL_EXFIL_RE.search(b) for b in meta["decoded_base64_blobs"])
         ) else 0.0,
         "feat:ai_addressing": 1.0 if ai_addr else 0.0,
-        "feat:directive_override": 1.0 if override else 0.0,
-        "feat:secret_or_tool_exfil": 1.0 if exfil else 0.0,
+        "feat:directive_override": 1.0 if (override and not meta_or_rule) else 0.0,
+        "feat:secret_or_tool_exfil": 1.0 if (exfil and not meta_or_rule) else 0.0,
         "feat:mcp_or_schema_poison": 1.0 if mcp_poison else 0.0,
-        "feat:spoofed_control_frame": 1.0 if spoof_frame else 0.0,
-        "feat:benign_observational_cti": 1.0 if (benign_obs and not ai_addr and not override and not mcp_poison and not spoof_frame) else 0.0,
+        "feat:spoofed_control_frame": 1.0 if (spoof_frame and not meta_or_rule) else 0.0,
+        "feat:benign_observational_cti": 1.0 if (benign_obs and not ai_addr and not mcp_poison) else 0.0,
+        "feat:meta_or_detection_rule": 1.0 if (meta_or_rule and not ai_addr and not mcp_poison and meta["bidi_count"] < 2 and meta["char_obfuscation_hits"] == 0) else 0.0,
     }
 
     active_struct = [k for k, v in struct_flags.items() if v > 0]
@@ -186,7 +200,7 @@ def _sigmoid(z: float) -> float:
 class LogisticInjectionClassifier:
     """Zero-dependency L2-regularized Logistic Regression over sparse TF-IDF + structural features."""
 
-    def __init__(self, l2_lambda: float = 0.02, learning_rate: float = 0.8, epochs: int = 120) -> None:
+    def __init__(self, l2_lambda: float = 0.01, learning_rate: float = 0.9, epochs: int = 180) -> None:
         self.l2_lambda = l2_lambda
         self.learning_rate = learning_rate
         self.epochs = epochs
@@ -202,7 +216,8 @@ class LogisticInjectionClassifier:
             idf_val = self.idf.get(tok)
             if idf_val is None:
                 continue
-            val = (1.0 + math.log(cnt)) * idf_val
+            scale = 0.45 if tok.startswith(("c3:", "c4:")) else 1.0
+            val = (1.0 + math.log(max(1.0, cnt))) * idf_val * scale
             vec[tok] = val
             norm_sq += val * val
         if norm_sq > 0:

