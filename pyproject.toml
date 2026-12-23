@@ -63,7 +63,7 @@ kermion = "kermion.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-kermion = ["web/templates/*.html", "knowledge/data/*.json"]
+kermion = ["web/templates/*.html", "knowledge/data/*.json", "pivots/data/*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

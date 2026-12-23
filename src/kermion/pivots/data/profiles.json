@@ -1,0 +1,122 @@
+[
+  {
+    "profile_id": "c2_cobalt_strike",
+    "family": "Cobalt Strike TeamServer",
+    "category": "c2_framework",
+    "min_score": 45,
+    "mitre_attack_ids": ["T1071.001", "T1573"],
+    "recommended_pivots": ["pivot_by_jarm_and_tls_serial", "pivot_by_http_watermark_and_ports"],
+    "signals": [
+      {"field": "jarm", "match_type": "exact", "values": ["07d14d16d21d21d07c42d41d00041d24a458a375eef0c576d23a7bab9a9fb1", "2ad2ad16d2ad2ad00042d42d00042ddb04deffa1705e2edc44cae1ed24a4da", "07d14d16d21d21d00042d41d00041de5fb3038104f457cd92ba02a9311512c"], "weight": 55, "label": "Known Cobalt Strike default JARM"},
+      {"field": "ports", "match_type": "contains_int", "values": [50050], "weight": 50, "label": "Default TeamServer management port 50050/tcp"},
+      {"field": "tls_subject", "match_type": "regex", "pattern": "(?:Major Cobalt Strike|CN=Major Cobalt|O=cobaltstrike|L=Somewhere.*ST=Cyberspace)", "weight": 60, "label": "Default Cobalt Strike keystore TLS certificate subject"},
+      {"field": "http_headers", "match_type": "regex", "pattern": "(?:content-length:\\s*0\\b[\\s\\S]{0,120}status:\\s*404|x-malware-watermark)", "weight": 25, "label": "Characteristic zero-length 404 malleable C2 response"}
+    ]
+  },
+  {
+    "profile_id": "c2_sliver",
+    "family": "Sliver C2",
+    "category": "c2_framework",
+    "min_score": 45,
+    "mitre_attack_ids": ["T1071.001", "T1573.002"],
+    "recommended_pivots": ["pivot_by_jarm_and_ja4s", "pivot_by_tls_cert_issuer"],
+    "signals": [
+      {"field": "jarm", "match_type": "exact", "values": ["3fd21c00000000021c43d21c21c43d3fd21c21c43d21c43d21c43d21c43d21", "2ad2ad0002ad2ad22c42d42d000000faabb8fd156aa8b4bbd09e46b687c768"], "weight": 50, "label": "Known Sliver Go TLS JARM fingerprint"},
+      {"field": "ports", "match_type": "contains_int", "values": [31337, 8888], "weight": 35, "label": "Default Sliver multiplayer/mTLS listener port (31337/8888)"},
+      {"field": "tls_issuer", "match_type": "regex", "pattern": "(?:O=multiplayer|CN=operators|sliver)", "weight": 55, "label": "Sliver operator/mTLS certificate issuer marker"},
+      {"field": "http_headers", "match_type": "regex", "pattern": "(?:sliver|cache-control:\\s*no-store.*content-type:\\s*application/octet-stream)", "weight": 25, "label": "Sliver HTTP stager header pattern"}
+    ]
+  },
+  {
+    "profile_id": "c2_havoc",
+    "family": "Havoc C2",
+    "category": "c2_framework",
+    "min_score": 45,
+    "mitre_attack_ids": ["T1071.001"],
+    "recommended_pivots": ["pivot_by_ja4s_and_port_40056", "pivot_by_tls_cert_serial"],
+    "signals": [
+      {"field": "ports", "match_type": "contains_int", "values": [40056], "weight": 55, "label": "Default Havoc TeamServer port 40056/tcp"},
+      {"field": "http_headers", "match_type": "regex", "pattern": "(?:x-havoc|havoc-framework|demon-agent)", "weight": 55, "label": "Havoc C2 HTTP header marker"},
+      {"field": "tls_subject", "match_type": "regex", "pattern": "(?:CN=Havoc|O=Havoc)", "weight": 55, "label": "Havoc default TLS certificate subject"}
+    ]
+  },
+  {
+    "profile_id": "stealer_lumma_panel",
+    "family": "LummaC2 Infostealer Panel",
+    "category": "stealer_c2",
+    "min_score": 45,
+    "mitre_attack_ids": ["T1555", "T1539", "T1041"],
+    "recommended_pivots": ["pivot_by_favicon_mmh3", "pivot_by_html_body_hash", "pivot_by_telegram_bot"],
+    "signals": [
+      {"field": "html_snippet", "match_type": "regex", "pattern": "(?:lummac2|lumma\\s+stealer|act=life|buy\\s+lumma)", "weight": 60, "label": "LummaC2 panel / gate marker"},
+      {"field": "http_title", "match_type": "regex", "pattern": "(?:lumma|stealer\\s+panel)", "weight": 50, "label": "LummaC2 HTML title"},
+      {"field": "urls", "match_type": "regex", "pattern": "(?:/api\\b.*(?:act=life|lid=)|/c2sock)", "weight": 45, "label": "LummaC2 gate URI pattern"},
+      {"field": "favicon_mmh3", "match_type": "exact", "values": ["-1169314298", "1485257654"], "weight": 45, "label": "Known LummaC2 panel favicon mmh3"}
+    ]
+  },
+  {
+    "profile_id": "aitm_evilginx",
+    "family": "Evilginx AiTM Reverse Proxy",
+    "category": "aitm_phishing",
+    "min_score": 45,
+    "mitre_attack_ids": ["T1566", "T1539"],
+    "recommended_pivots": ["origin_unwrap_ct_sans", "pivot_by_tls_cert_and_ja4s", "pivot_by_http_redirect_chain"],
+    "signals": [
+      {"field": "http_headers", "match_type": "regex", "pattern": "(?:x-evilginx|set-cookie:[^\\n]*estsauth)", "weight": 55, "label": "Evilginx header or proxied ESTSAUTH session cookie capture"},
+      {"field": "html_snippet", "match_type": "regex", "pattern": "(?:login\\.microsoftonline\\.com|convergedlogin|kmsi).*(?:turnstile|cf-challenge|proxied|phishlet)", "weight": 45, "label": "Proxied M365 Entra ID login with bot-gate overlay"},
+      {"field": "urls", "match_type": "regex", "pattern": "(?:/common/oauth2/v2\\.0/authorize|/kmsi\\?|/adfs/ls/\\?)", "weight": 30, "label": "Proxied OAuth2/ADFS credential harvesting URI"},
+      {"field": "http_title", "match_type": "regex", "pattern": "(?:sign in to your account|microsoft\\s+365|onedrive\\s+shared)", "weight": 25, "label": "M365 credential lure page title"}
+    ]
+  },
+  {
+    "profile_id": "aitm_tycoon2fa_salty2fa",
+    "family": "Tycoon2FA / Salty2FA AiTM Kit",
+    "category": "aitm_phishing",
+    "min_score": 45,
+    "mitre_attack_ids": ["T1566", "T1539", "T1027"],
+    "recommended_pivots": ["pivot_by_dom_structure_hash", "pivot_by_telegram_exfil_bot", "origin_unwrap_ct_sans"],
+    "signals": [
+      {"field": "html_snippet", "match_type": "regex", "pattern": "(?:tycoon2fa|salty2fa|challenges\\.cloudflare\\.com/turnstile).*(?:atob\\(|fromcharcode|eval\\()", "weight": 50, "label": "Multi-stage obfuscated Turnstile AiTM phishing loader"},
+      {"field": "urls", "match_type": "regex", "pattern": "(?:api\\.telegram\\.org/bot\\d+:|/common/oauth2|/w/v2/auth)", "weight": 35, "label": "AiTM credential relay or Telegram bot exfil path"},
+      {"field": "http_headers", "match_type": "regex", "pattern": "(?:set-cookie:[^\\n]*(?:estsauthpersistent|fedauth))", "weight": 45, "label": "Proxied Entra/FedAuth MFA cookie header"}
+    ]
+  },
+  {
+    "profile_id": "lure_clickfix_captcha",
+    "family": "ClickFix Fake Verification / Clipboard Lure",
+    "category": "initial_access_lure",
+    "min_score": 45,
+    "mitre_attack_ids": ["T1204.002", "T1059.001"],
+    "recommended_pivots": ["extract_clipboard_stage2_url", "pivot_by_html_template_hash"],
+    "signals": [
+      {"field": "html_snippet", "match_type": "regex", "pattern": "navigator\\.clipboard\\.writeText", "weight": 40, "label": "JavaScript clipboard write API used to stage command"},
+      {"field": "html_snippet", "match_type": "regex", "pattern": "(?:win\\s*\\+\\s*r|windows\\s+key\\s*\\+\\s*r|press\\s+ctrl\\+v|i am not a robot|verify you are human)", "weight": 30, "label": "Fake human verification / Win+R Run dialog social engineering"},
+      {"field": "html_snippet", "match_type": "regex", "pattern": "(?:mshta(?:\\.exe)?\\s+https?://|powershell(?:\\.exe)?\\s+[^\\n]{0,80}(?:-w\\s+hidden|-enc|iex)|cmd\\.exe\\s+/c\\s+curl)", "weight": 40, "label": "Embedded mshta/PowerShell/curl clipboard payload"}
+    ]
+  },
+  {
+    "profile_id": "infra_orb_relay",
+    "family": "Operational Relay Box (ORB) / SOHO Proxy Hop",
+    "category": "orb_relay",
+    "min_score": 45,
+    "mitre_attack_ids": ["T1090.003"],
+    "recommended_pivots": ["correlate_ssh_host_key_and_ja4s", "avoid_single_actor_attribution_on_soho_ip"],
+    "signals": [
+      {"field": "ssh_banner", "match_type": "regex", "pattern": "(?:dropbear|mikrotik|routeros|draytek|asuswrt|openwrt)", "weight": 40, "label": "Embedded SOHO router SSH daemon banner"},
+      {"field": "org", "match_type": "regex", "pattern": "(?:broadband|telecom|residential|cable|dsl|fiber|public company limited|tot\\b|chinanet)", "weight": 25, "label": "Residential/ISP ASN typical of compromised SOHO ORB relays"},
+      {"field": "ports", "match_type": "contains_int", "values": [8291, 8728, 1080, 9050], "weight": 25, "label": "SOHO management (Winbox 8291) or SOCKS relay port exposed"}
+    ]
+  },
+  {
+    "profile_id": "infra_lots_abuse",
+    "family": "Living Off Trusted Sites (LOTS) C2 / Exfiltration",
+    "category": "lots_saas_c2",
+    "min_score": 45,
+    "mitre_attack_ids": ["T1102", "T1567"],
+    "recommended_pivots": ["extract_bot_token_or_webhook_id", "correlate_saas_tenant_subdomains"],
+    "signals": [
+      {"field": "urls", "match_type": "regex", "pattern": "(?:api\\.telegram\\.org/bot\\d+:[A-Za-z0-9_-]+|discord(?:app)?\\.com/api/webhooks/\\d+/)", "weight": 65, "label": "Telegram Bot API or Discord Webhook C2/exfiltration endpoint"},
+      {"field": "urls", "match_type": "regex", "pattern": "(?:\\.workers\\.dev/|\\.pages\\.dev/|\\.trycloudflare\\.com/|\\.ngrok-free\\.app/)", "weight": 45, "label": "Ephemeral SaaS tunnel / Cloudflare Workers staging URL"}
+    ]
+  }
+]

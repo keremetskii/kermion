@@ -50,6 +50,7 @@ from .packs.ai_threat_intel import (
     ingest_trace_report_to_dual_graph,
 )
 from .packs.counter_ai import build_counter_ai_pack
+from .pivots import InfraFingerprintEngine, InfraObservation
 from .reporting import (
     CTIReportLinter,
     MicroSlotReportGenerator,
@@ -374,6 +375,29 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
+    {
+        "name": "fingerprint_infrastructure",
+        "description": "Fingerprint passive host/TLS/HTTP/SSH/HTML observations offline against C2 (Cobalt Strike, Sliver, Havoc), LummaC2, Evilginx/Tycoon2FA AiTM, ClickFix, ORB relay, and LOTS profiles.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "ports": {"type": "array", "items": {"type": "integer"}},
+                "jarm": {"type": "string"},
+                "tls_subject": {"type": "string"},
+                "tls_issuer": {"type": "string"},
+                "http_title": {"type": "string"},
+                "http_headers": {"type": "string"},
+                "html_snippet": {"type": "string"},
+                "urls": {"type": "array", "items": {"type": "string"}},
+                "ssh_banner": {"type": "string"},
+                "org": {"type": "string"},
+                "favicon_mmh3": {"type": "string"},
+            },
+            "required": ["target"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 
@@ -434,6 +458,7 @@ class KermionMCPServer:
         self.knowledge = KnowledgePack()
         self.dreamer = DreamerReflector(store=store)
         self.hypothesis_orchestrator = HypothesisDrivenACHOrchestrator()
+        self.fingerprinter = InfraFingerprintEngine()
 
     def _is_tlp_visible(self, item_tlp: TLPLevel) -> bool:
         return TLP_RANK[item_tlp] <= TLP_RANK[self.tlp_max]
@@ -1053,6 +1078,24 @@ class KermionMCPServer:
             min_sim = float(args.get("min_similarity", 0.10))
             res = SemanticCampaignClusterer(min_similarity=min_sim).cluster(arts)
             return self._ok(res.to_dict())
+
+        if name == "fingerprint_infrastructure":
+            obs = InfraObservation(
+                target=str(args["target"]),
+                ports=[int(p) for p in (args.get("ports") or [])],
+                jarm=str(args.get("jarm", "")),
+                tls_subject=str(args.get("tls_subject", "")),
+                tls_issuer=str(args.get("tls_issuer", "")),
+                http_title=str(args.get("http_title", "")),
+                http_headers=str(args.get("http_headers", "")),
+                html_snippet=str(args.get("html_snippet", "")),
+                urls=[str(u) for u in (args.get("urls") or [])],
+                ssh_banner=str(args.get("ssh_banner", "")),
+                org=str(args.get("org", "")),
+                favicon_mmh3=str(args.get("favicon_mmh3", "")),
+            )
+            matches = self.fingerprinter.evaluate(obs)
+            return self._ok({"target": obs.target, "match_count": len(matches), "matches": [m.to_dict() for m in matches]})
 
         return self._err(f"Unknown tool: {name}")
 

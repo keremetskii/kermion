@@ -200,10 +200,10 @@
       "epic": "E02",
       "title": "C2 / Stealer Panel / AiTM (Evilginx/Tycoon2FA/Salty2FA) / ClickFix / ORB / LOTS fingerprinting profiles",
       "phase": "v0.5",
-      "status": "planned",
+      "status": "done",
       "priority": "P1",
       "data_mode": "Keyless+BYOK",
-      "module": "configs/fingerprints/"
+      "module": "src/kermion/pivots/fingerprints.py"
     },
     {
       "id": "CF-015",

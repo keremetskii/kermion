@@ -1134,5 +1134,58 @@ def cluster_campaigns_cmd(benchmark: bool, db: str | None, min_sim: float, json_
         click.echo(res.to_markdown())
 
 
+@main.command("fingerprint")
+@click.argument("target")
+@click.option("--port", "ports", multiple=True, type=int, help="Observed open port(s).")
+@click.option("--jarm", default="", help="Observed JARM TLS fingerprint.")
+@click.option("--tls-subject", default="", help="TLS certificate subject string.")
+@click.option("--http-headers", default="", help="Observed HTTP response headers.")
+@click.option("--html-file", type=click.Path(exists=True), default=None, help="Optional HTML file to inspect.")
+@click.option("--url", "urls", multiple=True, help="Observed URL(s) / endpoints.")
+@click.option("--ssh-banner", default="", help="Observed SSH banner.")
+@click.option("--org", default="", help="Observed ASN organization name.")
+@click.option("--json-out", is_flag=True, help="Output structured JSON matches.")
+def fingerprint_cmd(
+    target: str,
+    ports: tuple[int, ...],
+    jarm: str,
+    tls_subject: str,
+    http_headers: str,
+    html_file: str | None,
+    urls: tuple[str, ...],
+    ssh_banner: str,
+    org: str,
+    json_out: bool,
+) -> None:
+    """Fingerprint C2, Stealer, AiTM (Evilginx/Tycoon2FA), ClickFix, ORB & LOTS infrastructure offline (CF-014)."""
+    import json as _json
+
+    from .pivots import InfraFingerprintEngine, InfraObservation
+
+    html_txt = Path(html_file).read_text(encoding="utf-8", errors="ignore") if html_file else ""
+    obs = InfraObservation(
+        target=target,
+        ports=list(ports),
+        jarm=jarm,
+        tls_subject=tls_subject,
+        http_headers=http_headers,
+        html_snippet=html_txt,
+        urls=list(urls),
+        ssh_banner=ssh_banner,
+        org=org,
+    )
+    matches = InfraFingerprintEngine().evaluate(obs)
+    if json_out:
+        click.echo(_json.dumps({"target": target, "matches": [m.to_dict() for m in matches]}, indent=2))
+        return
+    if not matches:
+        click.echo(f"No high-signal adversary infrastructure fingerprints matched '{target}'.")
+        return
+    for m in matches:
+        click.echo(f"[{m.confidence_score}/100] {m.family} ({m.category}) | ATT&CK: {', '.join(m.mitre_attack_ids)}")
+        click.echo(f"  Signals: {'; '.join(m.matched_signals)}")
+        click.echo(f"  Next pivots: {', '.join(m.recommended_pivots)}")
+
+
 if __name__ == "__main__":
     main()
