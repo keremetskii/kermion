@@ -138,10 +138,11 @@ def compile_factsheet_from_store(
             "noise": ach.low_diagnosticity_noise,
         }
         if ach.is_tie and runner_up is not None:
+            da_prefix = "Devil's Advocate " if runner_up.is_devils_advocate else ""
             ach_fact_text = (
                 f"Competing hypotheses evaluation resulted in an unresolved tie (margin {ach.margin_to_runner_up}) "
                 f"between {ach.leading_hypothesis.code} ({ach.leading_hypothesis.statement}) and "
-                f"{'Devil\'s Advocate ' if runner_up.is_devils_advocate else ''}{runner_up.code} "
+                f"{da_prefix}{runner_up.code} "
                 f"({runner_up.statement}); exclusive attribution remains unconfirmed and analytic confidence is capped at {ach.confidence_cap}."
             )
         elif ach.confidence_cap != "High" and runner_up is not None:

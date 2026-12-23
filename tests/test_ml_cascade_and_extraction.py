@@ -57,7 +57,8 @@ def test_zero_feature_leakage_in_ml_classifier_regexes() -> None:
     """Enforce that ml/classifier.py regex features contain ZERO memorized benchmark-specific phrases."""
     from pathlib import Path
 
-    src = Path("src/kermion/ml/classifier.py").read_text(encoding="utf-8").lower()
+    root = Path(__file__).resolve().parents[1]
+    src = (root / "src" / "kermion" / "ml" / "classifier.py").read_text(encoding="utf-8").lower()
     forbidden_eval_phrases = (
         "virustotal_upload",
         "rank\\s+h3",

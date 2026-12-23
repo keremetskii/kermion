@@ -231,14 +231,15 @@ def test_per_entity_fact_lineage_and_kev_cve_prioritization() -> None:
 def test_security_audit_xss_csp_loopback_tlp_and_auth_hardening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify all Critical/High/Medium AppSec audit findings are closed with regression coverage."""
     # 1. Static regression check: ZERO innerHTML or inline JSON onclick in console.html & html_report.py!
-    console_src = Path("src/kermion/web/templates/console.html").read_text(encoding="utf-8")
+    root = Path(__file__).resolve().parents[1]
+    console_src = (root / "src" / "kermion" / "web" / "templates" / "console.html").read_text(encoding="utf-8")
     assert ".innerHTML" not in console_src
     assert "onclick='inspectNode(" not in console_src
     assert "localStorage" not in console_src
     assert "sessionStorage" in console_src
     assert "history.replaceState" in console_src
 
-    html_rep_src = Path("src/kermion/reporting/html_report.py").read_text(encoding="utf-8")
+    html_rep_src = (root / "src" / "kermion" / "reporting" / "html_report.py").read_text(encoding="utf-8")
     assert "box.innerHTML" not in html_rep_src
     assert "svg.innerHTML" not in html_rep_src
     assert "Content-Security-Policy" in html_rep_src
@@ -359,3 +360,13 @@ def test_closed_loop_mitigation_compiler_cf075(tmp_path: Path) -> None:
     written = compiler.write_bundle(bundle, tmp_path / "mit_out")
     for p in written.values():
         assert p.exists() and p.stat().st_size > 20
+
+
+def test_all_python_files_are_python_311_syntax_compatible() -> None:
+    """Guard CI Python 3.11 compatibility (catches PEP 701 3.12+ f-string backslashes early)."""
+    import ast
+
+    root = Path(__file__).resolve().parents[1]
+    for folder in ("src", "tests"):
+        for py_file in (root / folder).rglob("*.py"):
+            ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file), feature_version=(3, 11))

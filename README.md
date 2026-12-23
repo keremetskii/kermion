@@ -244,7 +244,7 @@ flowchart LR
     S2 -->|"Attack"| Quar
 ```
 
-Every commit is verified in GitHub Actions against `55` automated tests (including XSS/CSP, loopback TLP:RED, non-blocking MCP timeout, ACH tie-breaker, and zero-feature-leakage regression gates) and a `76`-case offline evaluation harness (`src/kermion/evals/` — full comparison in [evals/v1_ml_cascade_comparison.md](evals/v1_ml_cascade_comparison.md)):
+Every commit is verified in GitHub Actions against `56` automated tests (including XSS/CSP, loopback TLP:RED, non-blocking MCP timeout, ACH tie-breaker, Python 3.11 AST syntax, and zero-feature-leakage regression gates) and a `76`-case offline evaluation harness (`src/kermion/evals/` — full comparison in [evals/v1_ml_cascade_comparison.md](evals/v1_ml_cascade_comparison.md)):
 
 | Evaluation Track (Held-Out Offline Suite) | Baseline Regex (`v0`) | Zero-Leakage Offline Stage-1 ML + Context Extractor (`v1`) |
 | :--- | :--- | :--- |
