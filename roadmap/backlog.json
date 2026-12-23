@@ -788,9 +788,9 @@
     {
       "id": "CF-073",
       "epic": "E12",
-      "title": "Frontier AI Threat Intelligence Pack (MITRE ATLAS + DeepMind FSF Cyber/Autonomy: Model Extraction/Distillation Hunter, Model Misuse Campaign Tracker, Adversarial Agent & MCP Trace Analyzer)",
+      "title": "Frontier AI Threat Intelligence Pack (MITRE ATLAS + DeepMind FSF Cyber/Autonomy: Adversarial Agent & MCP Trace Analyzer, Confused-Deputy Exfil & Sandbox Escape Forensics + Sigma Rules)",
       "phase": "v0.5",
-      "status": "planned",
+      "status": "done",
       "priority": "P0",
       "data_mode": "Local/Telemetry",
       "module": "src/kermion/packs/ai_threat_intel.py"

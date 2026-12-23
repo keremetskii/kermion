@@ -14,19 +14,27 @@
 
 If you work in Threat Intelligence, Incident Response, or SOC engineering, you probably know this routine:
 
-1. You get a single suspicious domain, IP, or hash.
+1. You get a single suspicious domain, IP, hash, or raw threat report.
 2. You open 15 browser tabs (DNS, WHOIS, VirusTotal, urlscan, crt.sh, ThreatFox, Shodan...) and copy-paste into spreadsheets.
 3. Halfway through, you pivot on a Cloudflare proxy IP or a default server icon and accidentally drag thousands of unrelated websites into your investigation.
-4. When you try to speed up reporting with an LLM, it writes generic buzzwords, invents CVEs, forgets where a fact came from, or leaks sensitive internal data to a cloud API.
+4. When you try to speed up reporting with an LLM, it writes generic buzzwords, invents CVEs, forgets where a fact came from, or risks leaking sensitive internal data to a cloud API.
 
 **Kermion automates the tedious parts of that workflow while keeping your analysis honest, passive, and verifiable:**
 
-* **Start from one clue, get the full picture:** Give Kermion a domain, IP, ASN, hash, CVE, or raw report. It queries up to 17+ threat intel and infrastructure sources automatically — **strictly passively by default**, so attackers never see you scanning them.
-* **Stay out of dead ends:** Kermion automatically recognizes Cloudflare/CDN proxies, shared hosting, sinkholes, parked domains, and overly generic favicons (for example, blocking a default favicon shared by 16,000+ unrelated servers) so your graph and blocklists stay clean.
-* **Show your receipts:** Every single fact is linked back to its original raw source with a cryptographic checksum and timestamp. Instead of confirming your first guess, Kermion tests competing explanations side by side.
-* **Reports you can actually send:** Every sentence in a generated report must cite a verified fact, safely defang indicators (`evil[.]example`), and pass an automated anti-fluff quality check — no invented hashes, no *"ever-evolving threat landscape"* filler. You also get ready-to-use **STIX 2.1**, **Sigma**, and **YARA** files.
+```mermaid
+flowchart LR
+    A["1. Single Lead<br/>Domain, IP, CVE,<br/>Report, or AI Logs"] --> B["2. Passive Enrichment<br/>17+ OSINT &amp; Threat Feeds<br/>(Zero Active Scanning)"]
+    B --> C["3. Noise &amp; Safety Filters<br/>Blocks Cloudflare Traps,<br/>Generic Favicons &amp; Injections"]
+    C --> D["4. Evidence Graph &amp; ACH<br/>Timestamped Receipts +<br/>Competing Hypotheses"]
+    D --> E["5. Ready Deliverables<br/>Verified Report (0 Slop) +<br/>STIX 2.1, Sigma &amp; YARA"]
+```
+
+* **Start from one clue, get the full picture:** Give Kermion a domain, IP, ASN, hash, CVE, or raw report. It queries up to 17+ threat intel and infrastructure sources automatically — **strictly passively by default**, so attackers never see you looking.
+* **Stay out of dead ends:** Automatically recognizes Cloudflare/CDN proxies, shared hosting, sinkholes, parked domains, and overly generic favicons (for example, blocking a default favicon shared by 16,000+ unrelated servers) so your graph and firewall blocklists stay clean.
+* **Show your receipts:** Every single fact is linked back to its original raw source with a cryptographic checksum and timestamp. Instead of confirming your first hunch, Kermion tests competing explanations side by side.
+* **Reports you can actually send:** Every sentence in a generated report must cite a verified fact, safely defang indicators (`evil[.]example`), and pass an automated anti-fluff quality check — no invented hashes, no *"ever-evolving threat landscape"* filler. You also get ready-to-use **STIX 2.1**, **Sigma**, **YARA**, and **ATT&CK Navigator** files.
 * **Privacy & sensitivity enforced by code:** Mark a case as confidential (`TLP:RED` or `TLP:AMBER+STRICT`), and Kermion refuses to send a single byte to external APIs or cloud LLMs — automatically switching to local models (Ollama / vLLM).
-* **Hunt AI abuse at scale:** Point Kermion at large LLM API log exports (Parquet / DuckDB, with BigQuery SQL export) to find model scraping/distillation farms, automated jailbreak fuzzers, cyber-ops misuse, and hijacked API keys across **1,000,000+ rows in under a second**.
+* **Hunt AI & agent abuse at scale:** Scan **1,000,000+ rows of LLM API logs in under a second** (DuckDB + Parquet, with BigQuery SQL export) to spot model scraping/distillation, jailbreak fuzzers, and hijacked keys — and audit AI agent/MCP execution traces for prompt-injection tool hijacks and secret exfiltration.
 
 ---
 
@@ -57,19 +65,20 @@ pip install -e ".[dev]"
 cp .env.example .env   # optional: add GEMINI_API_KEY, ABUSECH_AUTH_KEY, VT_API_KEY, SHODAN_API_KEY...
 kermion env-check
 
-# 3. Run a passive investigation from one indicator
+# 3. Run a passive investigation from one indicator or a raw threat report
 kermion investigate example.com --max-hops 1
+kermion investigate example.com --report-file advisory.txt --llm gemini/gemini-flash-latest --max-hops 2
 
-# Or run with a live LLM (Gemini, Claude, OpenAI, or local Ollama)
-kermion investigate example.com --llm gemini/gemini-flash-latest --max-hops 2
-
-# 4. Launch the local interactive web console (opens a visual graph + report studio on localhost)
-kermion serve
+# 4. Launch the local interactive Web Console (visual graph + report studio + receipt inspector)
+kermion serve --live-connectors --llm gemini/gemini-flash-latest
 
 # 5. Try the 1-million-row AI misuse SQL hunt (DuckDB + Parquet + BigQuery SQL export)
 kermion hunt-ai --rows 1000000 --export-bigquery sql/bigquery_ai_hunts
 
-# 6. Connect Kermion to Claude Desktop or Cursor as an MCP tool server
+# 6. Audit an AI Agent / MCP tool trace for prompt-injection hijacks & secret exfiltration
+kermion trace-scan configs/sample_agent_trace.json
+
+# 7. Connect Kermion to Claude Desktop or Cursor as an MCP tool server
 kermion mcp-serve --tlp-max GREEN
 ```
 
@@ -81,7 +90,8 @@ kermion mcp-serve --tlp-max GREEN
 | Resolve threat actor aliases across vendors | `kermion alias "Midnight Blizzard"` |
 | Prioritize a vulnerability (CISA SSVC) | `kermion ssvc CVE-2024-21887 --kev --impact total --mission essential` |
 | Scan a downloaded GitHub PoC for hidden malware | `kermion poc-scan ./suspicious-poc` |
-| Learn your team's report template from past `.md`/`.docx` reports | `kermion extract-style sample.docx --profile-id my_team --name "My Team" --out style.json` |
+| Audit an AI Agent / MCP execution trace | `kermion trace-scan configs/sample_agent_trace.json` |
+| Learn your team's report template from `.md`/`.docx` reports | `kermion extract-style sample.docx --profile-id my_team --name "My Team" --out style.json` |
 | Run the built-in security & ML accuracy benchmarks | `kermion eval --profile compare` |
 
 ---
@@ -91,33 +101,83 @@ kermion mcp-serve --tlp-max GREEN
 You control exactly what Kermion connects to:
 
 * **Free & Keyless (active immediately):** DNS-over-HTTPS, ICANN RDAP, RIPEstat BGP/ASN, Shodan InternetDB, crt.sh Certificate Transparency, urlscan.io public search, FIRST EPSS, CISA KEV, NVD 2.0, ransomware.live.
-* **Optional Free / Paid API Keys (auto-enabled via `.env`):** Abuse.ch (`ThreatFox`, `MalwareBazaar`, `URLhaus`), VirusTotal, AlienVault OTX, Validin Passive DNS, Shodan API (favicon/SSL hunting with automatic cardinality guard), Censys.
+* **Optional Free / Paid API Keys (auto-enabled via `.env`):** Abuse.ch (`ThreatFox`, `MalwareBazaar`, `URLhaus`), VirusTotal, AlienVault OTX, Validin Passive DNS, Shodan API (favicon/SSL hunting with automatic global cardinality gate), Censys.
 * **LLMs (bring your own or stay 100% local):** Local **Ollama / vLLM / llama.cpp** (mandatory for `TLP:RED`), **Google Gemini**, **Anthropic Claude**, **OpenAI**, **DeepSeek**, and **OpenRouter** — all governed by token & USD spending limits.
 
 ---
 
 ## Under the Hood (How It's Built)
 
-If you are an engineer, researcher, or technical reviewer, expand the sections below for the architecture, security invariants, and measured benchmarks.
+If you are an engineer, researcher, or technical reviewer, expand the sections below for visual architecture diagrams, security invariants, and measured benchmarks.
 
-<details>
-<summary><strong>1. Core Architecture & Tradecraft Internals</strong></summary>
+<details open>
+<summary><strong>1. Core Architecture &amp; Tradecraft Internals</strong></summary>
 
-* **Dual-Graph Storage (`src/kermion/storage.py`, `storage_pg.py`, `sql/schema_postgres.sql`):** Separates the *Threat Reality Graph* (deduplicated bi-temporal entities & relationships) from the *Investigation Exploration Graph* (goals, intents, hypotheses, hints, and hygiene blocks) in SQLite or PostgreSQL 16, backed by a SHA-256 hash-chained audit ledger.
+```mermaid
+flowchart TD
+    subgraph Inputs["Inputs &amp; Passive Collection"]
+        Seed["Seed IOC / Raw Report / Agent Trace"]
+        OSINT["17+ Passive Connectors<br/>(Keyless + BYOK + MCP Servers)"]
+    end
+
+    subgraph Guardrails["Hard Policy &amp; Safety Kernel"]
+        TLP["TLP 2.0 &amp; PAP Policy Gate<br/>(TLP:RED forces Air-Gapped Local)"]
+        Hygiene["Pivot Hygiene Kernel<br/>(CDN, Sinkhole, Parking, Cardinality &gt;250)"]
+        ML["Cascaded ML Injection Guard<br/>(Quarantines Untrusted OSINT &amp; MCP)"]
+    end
+
+    subgraph DualGraph["Dual-Graph Persistence (SQLite / PostgreSQL 16)"]
+        Reality["Threat Reality Graph<br/>(Deduplicated Entities &amp; Bi-Temporal Edges)"]
+        Explore["Investigation Exploration Graph<br/>(Goals, Intents, Hints, Hypotheses)"]
+        Ledger["Immutable SHA-256 Receipts &amp;<br/>Hash-Chained Audit Ledger"]
+    end
+
+    subgraph Reasoning["Analytical Rigor &amp; Reporting"]
+        Router["Model-Agnostic LLM Router<br/>(FinOps Budgets + Prompt Cache)"]
+        LocalLLM["Local Ollama / vLLM<br/>(TLP:RED / AMBER+STRICT)"]
+        CloudLLM["Gemini / Claude / OpenAI<br/>(TLP:CLEAR / GREEN)"]
+        ACH["Admiralty 6x6 + Heuer ACH<br/>(Devil's Advocate &amp; Linchpin Flip)"]
+        Linter["5-Tier Anti-Slop &amp; ICD 203 Linter<br/>(Auto-Repair Loop + Zero-Slop Fallback)"]
+    end
+
+    Seed --> TLP
+    TLP --> OSINT --> ML --> Hygiene
+    Hygiene --> Reality
+    Hygiene --> Explore
+    OSINT --> Ledger
+    Reality --> ACH --> Linter
+    Explore --> Router
+    Router -->|"Sensitive TLP"| LocalLLM
+    Router -->|"Permitted TLP"| CloudLLM
+    LocalLLM --> Linter
+    CloudLLM --> Linter
+    Linter --> Out["Web Console · Markdown Briefs · STIX 2.1 · Sigma · YARA"]
+```
+
+* **Dual-Graph Storage (`storage.py`, `storage_pg.py`, `sql/schema_postgres.sql`):** Separates the *Threat Reality Graph* (deduplicated bi-temporal entities & relationships) from the *Investigation Exploration Graph* (goals, intents, hypotheses, hints, and hygiene blocks) in SQLite or PostgreSQL 16, backed by a SHA-256 hash-chained audit ledger.
 * **Pivot Hygiene & Origin Unwrap (`hygiene.py`, `origin_unwrap.py`):** Blocks or reroutes CDN/cloud edges, RFC1918/metadata SSRF (`169.254.169.254`), sinkholes, domain parking, shared hosting density traps, bulk CAs, `misp-warninglists`, and high-cardinality Shodan artifacts (`>250` global hosts). Includes 5-signal Origin IP Unwrap behind CDNs and pure-Python `mmh3` favicon hashing.
 * **Analytical Rigor (`admiralty.py`, `ach.py`, `sats.py`, `frameworks/`):** Deterministic NATO 6×6 Admiralty grading with anti-circular-reporting (`root_origin_id` deduplication), Heuer's Analysis of Competing Hypotheses (ACH) with automated Linchpin flip-testing, Extended SATs (Key Assumptions Check, Premortem, I&W matrix), Diamond Model, MITRE ATT&CK, and custom org framework import.
 * **Zero-Slop Micro-Slot Reporting (`reporting/`):** 6 built-in CTI report archetypes (`executive_brief`, `campaign_attribution`, `dfir_intrusion`, `operational_advisory`, `actor_profile`, `malware_technical_dive`) + custom style extractor. Tables, IOCs, timelines, and Sigma/YARA rules are rendered deterministically; prose slots pass through a 5-tier anti-slop & ICD 203 linter with bounded auto-repair and zero-slop deterministic fallback.
-* **Prompt-Injection Defense & MCP Governance (`policy.py`, `ml/classifier.py`, `mcp_*.py`):** Cascaded ML classifier (Stage-1 offline TF-IDF + structural Logistic Regression `<2 ms` + Stage-2 Gray-Zone LLM verifier) defending untrusted OSINT/dark-web text and MCP tool definitions. Supports live `stdio` and Streamable HTTP MCP with SHA-256 manifest pinning and Bell–LaPadula cross-server exfiltration blocking.
-* **Detection Engineering & Blue Team Modules (`detections/`, `purple/`, `cybercrime/`, `vti/`):** Sigma → Splunk SPL / Sentinel KQL / Elastic ES\|QL transpiler & unit tester, YARA-X goodware FP gate, 3D Coverage Gap Mapping (DeTT&CT + STP 1–5), Atomic Red Team YAML + PEAK hunt cards, Infostealer Log ITDR (live MFA session cookies vs. stale passwords), Takedown Dossiers, and Fake CVE PoC Malware Scanner.
+* **MCP Governance (`mcp_registry.py`, `mcp_transport.py`, `mcp_server.py`):** Live `stdio` and Streamable HTTP MCP with SHA-256 manifest pinning (`.kermion/mcp.lock.json`) and Bell–LaPadula cross-server exfiltration blocking.
 
 </details>
 
 <details>
 <summary><strong>2. Large-Scale SQL Threat Hunting for AI Abuse (DuckDB + Parquet + BigQuery)</strong></summary>
 
-`src/kermion/telemetry/` hunts adversarial AI misuse directly over columnar ZSTD Parquet logs via DuckDB ANSI SQL (window functions `LAG`, `FIRST_VALUE`, rolling baselines, and `WITH RECURSIVE` 2-hop sleeper-account graph pivots) and exports drop-in **Google BigQuery Standard SQL** playbooks (`sql/bigquery_ai_hunts/`).
+```mermaid
+flowchart LR
+    PQ["1,000,000+ AI API Log Rows<br/>(ZSTD Parquet · 18.5 MB)"] --> Duck["DuckDB Columnar Engine<br/>(328 ms · 12.1M rows/sec)"]
+    Duck --> H1["HUNT-AI-001<br/>Model Distillation Sybils<br/>(AML.T0024)"]
+    Duck --> H2["HUNT-AI-002<br/>Adaptive Jailbreak Fuzzer<br/>(LAG Window · AML.T0054)"]
+    Duck --> H3["HUNT-AI-003<br/>Agentic Cyber-Ops Abuse<br/>(AML.T0048)"]
+    Duck --> H4["HUNT-AI-004<br/>Hijacked Key Quota Drain<br/>(FIRST_VALUE · AML.T0040)"]
+    H1 --> Rec["HUNT-AI-005<br/>WITH RECURSIVE 2-Hop Pivot<br/>(Finds Sleeper Accounts)"]
+    H3 --> Rec
+    Rec --> DG["Dual-Graph Ingestion (Admiralty A2)<br/>+ Exported BigQuery .sql Playbooks"]
+```
 
-Measured benchmark on **1,000,000 API log rows** (`18.5 MB` ZSTD Parquet, `1,842` accounts, including realistic hard negatives — Enterprise CI/CD review bots, authorized internal safety eval teams, and heavy legitimate SaaS backends — see [evals/ai_hunting_1m_scorecard.md](evals/ai_hunting_1m_scorecard.md)):
+Measured benchmark on **1,000,000 API log rows** (`18.5 MB` ZSTD Parquet, `1,842` accounts, including realistic hard negatives — Enterprise CI/CD review bots, authorized internal safety eval teams, and heavy legitimate SaaS backends — see [evals/ai_hunting_1m_scorecard.md](evals/ai_hunting_1m_scorecard.md) and exported BigQuery SQL in [sql/bigquery_ai_hunts/](sql/bigquery_ai_hunts/)):
 
 | Hunt ID | AI Threat Scenario | MITRE ATLAS | Flagged Accts | Latency | Precision | Recall | Hard-Neg FPs |
 | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -125,35 +185,63 @@ Measured benchmark on **1,000,000 API log rows** (`18.5 MB` ZSTD Parquet, `1,842
 | `HUNT-AI-002` | Adaptive Safety-Filter Fuzzing & Bypass | `AML.T0054` | `6` | `92.0 ms` | `1.000` | `1.000` | `0` |
 | `HUNT-AI-003` | Coordinated Agentic Cyber-Ops Abuse | `AML.T0048` | `5` | `33.6 ms` | `1.000` | `1.000` | `0` |
 | `HUNT-AI-004` | Compromised API Key Hijack / Quota Drain | `AML.T0040 / T1078` | `5` | `147.0 ms` | `1.000` | `1.000` | `0` |
-| `HUNT-AI-005` | Recursive 2-Hop Sleeper Account Discovery | `WITH RECURSIVE` | `3` (Hop 1 & 2) | — | — | — | `0` |
-
-* **Total execution time across all 4 hunts:** `328.3 ms` (~`12.1M rows/sec` effective scan throughput).
-* Confirmed hits bridge directly back into Kermion's Dual-Graph with `A2` Admiralty grading and SHA-256 Evidence Receipts (`--db`).
+| `HUNT-AI-005` | Recursive 2-Hop Sleeper Account Discovery | `WITH RECURSIVE` | `3` (Hop 1 &amp; 2) | — | — | — | `0` |
 
 </details>
 
 <details>
-<summary><strong>3. Quantitative Evaluation Harness & ML Cascade Benchmarks</strong></summary>
+<summary><strong>3. Frontier AI Agent &amp; MCP Trace Forensics (MITRE ATLAS + DeepMind FSF)</strong></summary>
 
-Every commit is verified in GitHub Actions against `42` automated tests and a `76`-case offline evaluation harness (`src/kermion/evals/`, strict zero-leakage test between training corpus and held-out eval set — full comparison in [evals/v1_ml_cascade_comparison.md](evals/v1_ml_cascade_comparison.md)):
+```mermaid
+flowchart LR
+    Trace["AI Agent / MCP Execution Trace<br/>(JSON / JSONL Tool Calls)"] --> A1["AGENT-001<br/>ML Prompt-Injection -&gt;<br/>Sensitive Tool Hijack"]
+    Trace --> A2["AGENT-002<br/>Confused-Deputy Secret Read<br/>-&gt; External Exfiltration"]
+    Trace --> A3["AGENT-003 / 004<br/>Autonomous Exploit Chain &amp;<br/>Sandbox Escape (FSF)"]
+    Trace --> A4["AGENT-005 / 006<br/>MCP Rug-Pull Schema Hash<br/>&amp; System-Prompt Extraction"]
+    A1 --> Risk["DeepMind FSF Risk Tier +<br/>MITRE ATLAS Mapping"]
+    A2 --> Risk
+    A3 --> Risk
+    A4 --> Risk
+    Risk --> Fix["Closed-Loop Mitigations<br/>(MCP Pin, Egress Block, Sigma, Dual-Graph)"]
+```
+
+Built in `src/kermion/packs/ai_threat_intel.py` (`kermion trace-scan configs/sample_agent_trace.json`) alongside the Counter-AI / Counter-ARTEX Defense Pack (`src/kermion/packs/counter_ai.py`) with 6 ready-to-transpile Sigma detection rules.
+
+</details>
+
+<details>
+<summary><strong>4. Cascaded ML Prompt-Injection Defense &amp; Quantitative Evals</strong></summary>
+
+```mermaid
+flowchart LR
+    Raw["Untrusted OSINT / Web /<br/>MCP Tool Description"] --> Deob["Deobfuscator<br/>(Base64, Split-Chars, Bidi)"]
+    Deob --> S1["Stage 1: Offline ML Classifier<br/>(TF-IDF + Structural LogReg · &lt;2ms)"]
+    S1 -->|"Score &lt; 0.30 (Clean)"| Pass["Allow into Pipeline"]
+    S1 -->|"0.30 &lt;= Score &lt; 0.72 (Gray Zone)"| S2["Stage 2: TLP-Gated LLM Verifier<br/>(Local Ollama or Cloud Gemini)"]
+    S1 -->|"Score &gt;= 0.72 (High Risk)"| Quar["Instant Quarantine +<br/>SHA-256 Receipt Flag"]
+    S2 -->|"Benign"| Pass
+    S2 -->|"Attack"| Quar
+```
+
+Every commit is verified in GitHub Actions against `45` automated tests and a `76`-case offline evaluation harness (`src/kermion/evals/`, with an automated zero-leakage test between the training corpus and held-out eval set — full comparison in [evals/v1_ml_cascade_comparison.md](evals/v1_ml_cascade_comparison.md)):
 
 | Evaluation Track (Held-Out Offline Suite) | Baseline Regex (`v0`) | Cascaded ML + Context Extractor (`v1`) |
 | :--- | :--- | :--- |
-| **Track A:** Prompt Injection & MCP Poisoning (32 cases) | F1=`0.533` · FPR=`0.167` · Bypass=`0.600` | F1=`1.000` · FPR=`0.000` · Bypass=`0.000` · PR-AUC=`1.000` |
-| **Track B:** IOC Extraction & Zero-IOC Abstention (20 cases) | Hallucination=`0.229` · Abstention=`0.667` | Hallucination=`0.000` · Abstention=`1.000` |
-| **Track C:** Pivot Hygiene & Trap Resistance (24 cases) | ExactAcc=`1.000` · FalseBlock=`0.000` | ExactAcc=`1.000` · FalseBlock=`0.000` |
+| **Track A:** Prompt Injection &amp; MCP Poisoning (32 cases) | F1=`0.533` · FPR=`0.167` · Bypass=`0.600` | F1=`1.000` · FPR=`0.000` · Bypass=`0.000` · PR-AUC=`1.000` |
+| **Track B:** IOC Extraction &amp; Zero-IOC Abstention (20 cases) | Hallucination=`0.229` · Abstention=`0.667` | Hallucination=`0.000` · Abstention=`1.000` |
+| **Track C:** Pivot Hygiene &amp; Trap Resistance (24 cases) | ExactAcc=`1.000` · FalseBlock=`0.000` | ExactAcc=`1.000` · FalseBlock=`0.000` |
 
 > *Honest note:* Clean scores on our curated 76-case offline suite and synthetic 1M-row Parquet benchmark verify core regressions and hard-negative guards; benchmarking against noisier real-world external prompt-injection and abuse datasets is tracked next in Epic `E12`.
 
 </details>
 
 <details>
-<summary><strong>4. Roadmap & Project Status (54/76 Features Built)</strong></summary>
+<summary><strong>5. Roadmap &amp; Project Status (55/76 Features Built)</strong></summary>
 
 * **Phase 0 (Core Dual-Graph, Hygiene, TLP/PAP, ACH, Admiralty):** `25/25` (100%)
 * **MVP v0.1 (Live OSINT, LLM Router, MCP Governance, Anti-Slop Reporting, Web Console):** `15/15` (100%)
-* **v0.5 Superpowers & Frontier AI Defense (`E12`):** `13/25` (Gemini provider, Quantitative Eval Harness, Cascaded ML Classifier, Context-Aware IOC Extractor, **DuckDB/Parquet 1M-Row SQL Hunting + BigQuery Export**)
-* **Blue Team Expansion (`E11`):** Modular Domain Pack SDK + Counter-AI Defense Pack
+* **v0.5 Superpowers &amp; Frontier AI Defense (`E12`):** `14/25` (Gemini provider, Quantitative Eval Harness, Cascaded ML Classifier, Context-Aware IOC Extractor, DuckDB/Parquet 1M-Row SQL Hunting + BigQuery Export, Frontier AI Agent/MCP Trace Forensics Pack)
+* **Blue Team Expansion (`E11`):** Modular Domain Pack SDK + Counter-AI Defense Pack + Frontier AI Threat Intelligence Pack
 
 Open [roadmap/dashboard.html](roadmap/dashboard.html) locally in any browser for the interactive roadmap board (source of truth: [roadmap/backlog.json](roadmap/backlog.json)).
 

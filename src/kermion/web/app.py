@@ -18,9 +18,10 @@ from typing import Any
 
 from flask import Flask, jsonify, render_template, request
 
-from ..connectors.keyless_osint import build_default_keyless_connectors
+from ..connectors.tier1_osint import build_all_configured_connectors
 from ..detections.validator import validate_sigma_rule, validate_yara_rule
 from ..engine import KermionEngine
+from ..env import load_dotenv_if_present
 from ..exporters import (
     export_attack_navigator_layer,
     export_detection_scaffolds,
@@ -28,8 +29,10 @@ from ..exporters import (
 )
 from ..frameworks import FrameworkAnalyzer
 from ..hygiene import PivotHygieneEngine
+from ..llm import LLMRouter, LLMRouterConfig
 from ..models import EntityType, PAPMode, TLPLevel
 from ..org_context import evaluate_ssvc
+from ..packs.ai_threat_intel import build_frontier_ai_threat_pack
 from ..packs.counter_ai import analyze_telemetry_for_agentic_attack, build_counter_ai_pack
 from ..reporting import (
     BUILTIN_STYLE_PROFILES,
@@ -63,20 +66,29 @@ def create_app(
     db_path: str | Path = "kermion_data/kermion.db",
     setup_token: str | None = None,
     enable_live_connectors: bool = False,
+    llm_model: str | None = None,
 ) -> Flask:
+    load_dotenv_if_present()
     app = Flask(__name__, template_folder="templates")
     token = setup_token or secrets.token_urlsafe(24)
     app.config["KERMION_TOKEN"] = token
     app.config["KERMION_DB"] = str(db_path)
 
     store = DualGraphStore(db_path)
-    connectors = build_default_keyless_connectors() if enable_live_connectors else []
+    connectors = build_all_configured_connectors() if enable_live_connectors else []
     engine = KermionEngine(store=store, connectors=connectors)
     hygiene = PivotHygieneEngine()
     frameworks = FrameworkAnalyzer()
-    counter_ai_pack = build_counter_ai_pack()
-    for fw in counter_ai_pack.frameworks:
-        frameworks.register(fw)
+    for pack in (build_counter_ai_pack(), build_frontier_ai_threat_pack()):
+        for fw in pack.frameworks:
+            frameworks.register(fw)
+    llm_router: LLMRouter | None = None
+    if llm_model:
+        cfg = LLMRouterConfig.from_env()
+        cfg.planner_model = llm_model
+        cfg.fast_model = llm_model
+        cfg.ach_model = llm_model
+        llm_router = LLMRouter(config=cfg)
     report_gen = MicroSlotReportGenerator()
     poc_scanner = FakePoCScanner()
     watchtower = WatchtowerEngine()
@@ -283,7 +295,9 @@ def create_app(
         profile = custom_profiles.get(style_id) or get_builtin_profile(style_id)
         overlaps = store.find_silent_overlaps(inv_id)
         fs = compile_factsheet_from_store(store, inv_id, overlaps=overlaps)
-        rep = report_gen.generate(fs, profile)
+        inv = store.get_investigation(inv_id)
+        llm_cb = llm_router.make_report_callback(inv.tlp_level if inv else TLPLevel.CLEAR) if llm_router else None
+        rep = report_gen.generate(fs, profile, llm_callback=llm_cb)
         md = rep.markdown
         if fw_id and fw_id in frameworks.registry:
             fw_res = frameworks.evaluate(store, inv_id, str(fw_id))

@@ -37,6 +37,11 @@ from .mcp_registry import load_mcp_registry
 from .mcp_server import KermionMCPServer
 from .models import ACHRating, EntityType, PAPMode, TLPLevel
 from .org_context import OrgContextProfile, correlate_investigation_to_org, evaluate_ssvc
+from .packs.ai_threat_intel import (
+    AdversarialAgentTraceAnalyzer,
+    build_frontier_ai_threat_pack,
+    ingest_trace_report_to_dual_graph,
+)
 from .packs.counter_ai import build_counter_ai_pack
 from .playbooks import BUILTIN_PLAYBOOKS, PlaybookRunner, PlaybookSpec
 from .reporting import (
@@ -430,12 +435,14 @@ def playbook_run(
 @click.option("--host", default="127.0.0.1", help="Bind address (default strictly loopback 127.0.0.1).")
 @click.option("--port", default=8787, type=int)
 @click.option("--db", default=str(DEFAULT_DB))
-@click.option("--live-connectors", is_flag=True, default=False, help="Enable live keyless OSINT API connectors.")
-def serve(host: str, port: int, db: str, live_connectors: bool) -> None:
-    """Launch the ARTEX-style local Dual-Graph Web Console (prints one-time Setup Token)."""
-    app = create_app(db_path=db, enable_live_connectors=live_connectors)
-    click.echo(f"Kermion Web Console starting at http://{host}:{port}")
-    click.echo(f"Setup token (X-Kermion-Token): {app.config['KERMION_TOKEN']}")
+@click.option("--live-connectors", is_flag=True, default=False, help="Enable all configured live passive OSINT API connectors.")
+@click.option("--llm", "llm_model", default=None, help="Optional LLM model for live report studio (e.g. gemini/gemini-flash-latest).")
+def serve(host: str, port: int, db: str, live_connectors: bool, llm_model: str | None) -> None:
+    """Launch the local Dual-Graph Web Console (prints clickable one-time Setup Token URL)."""
+    app = create_app(db_path=db, enable_live_connectors=live_connectors, llm_model=llm_model)
+    tok = app.config["KERMION_TOKEN"]
+    click.echo(f"Kermion Web Console starting at http://{host}:{port}/?token={tok}")
+    click.echo(f"Setup token (X-Kermion-Token): {tok}")
     app.run(host=host, port=port, debug=False)
 
 
@@ -505,9 +512,47 @@ def validate_sigma_cmd(sigma_file: str) -> None:
 
 @main.command("list-packs")
 def list_packs() -> None:
-    """List installed Defensive Domain Packs (Blue Team Expansion)."""
-    pack = build_counter_ai_pack()
-    click.echo(f"- {pack.pack_id} [{pack.discipline}] v{pack.version}: {pack.name} ({len(pack.sigma_rules)} Sigma rules)")
+    """List installed Defensive Domain Packs (Blue Team & Frontier AI Expansion)."""
+    for pack in (build_counter_ai_pack(), build_frontier_ai_threat_pack()):
+        click.echo(f"- {pack.pack_id} [{pack.discipline}] v{pack.version}: {pack.name} ({len(pack.sigma_rules)} Sigma rules)")
+
+
+@main.command("trace-scan")
+@click.argument("trace_file", type=click.Path(exists=True))
+@click.option("--out", default=None, help="Optional Markdown forensics report output path.")
+@click.option("--db", default=None, help="Optional Dual-Graph SQLite DB path to persist findings with SHA-256 receipts.")
+def trace_scan_cmd(trace_file: str, out: str | None, db: str | None) -> None:
+    """Audit an AI Agent / MCP execution trace (.json/.jsonl) for prompt-injection hijacks, exfil & sandbox escapes."""
+    analyzer = AdversarialAgentTraceAnalyzer()
+    session_id, events = analyzer.load_trace_file(trace_file)
+    report = analyzer.analyze_events(events, session_id=session_id)
+    md = report.to_markdown()
+
+    if db:
+        store = DualGraphStore(db)
+        try:
+            engine = KermionEngine(store=store)
+            inv = engine.start_investigation(
+                title=f"Agent Trace Forensics: {session_id}",
+                objective="Audit AI agent / MCP execution trace against MITRE ATLAS & DeepMind FSF.",
+                seed_type=EntityType.CAMPAIGN,
+                seed_value=session_id,
+            )
+            bridged = ingest_trace_report_to_dual_graph(store, inv.id, report)
+            click.echo(
+                f"Persisted to Dual-Graph ({inv.id[:8]}): receipts={bridged['receipts_minted']}, "
+                f"entities={bridged['entities_linked']}, facts={bridged['facts_added']}"
+            )
+        finally:
+            store.close()
+
+    if out:
+        out_p = Path(out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(md, encoding="utf-8")
+        click.echo(f"Wrote Frontier AI trace forensics ({report.fsf_risk_tier}, score={report.risk_score}/100) -> {out_p.resolve()}")
+    else:
+        click.echo(md)
 
 
 @main.command("eval")

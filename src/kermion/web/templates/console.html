@@ -114,6 +114,7 @@
             <option value="mitre_attack_v18">Framework: MITRE ATT&CK v18</option>
             <option value="cyber_kill_chain">Framework: Cyber Kill Chain</option>
             <option value="counter_ai_intrusion_triage">Framework: Counter-AI / ARTEX Triage</option>
+            <option value="frontier_ai_misuse_triage">Framework: Frontier AI Misuse (ATLAS + FSF)</option>
           </select>
           <button class="primary" onclick="compileReport()">Generate Anti-Slop Report</button>
           <button onclick="exportFmt('stix')">STIX 2.1</button>
@@ -314,6 +315,12 @@ function switchTab(name, btn) {
 }
 
 checkHealth();
+// Auto-connect if launched with ?token=... from `kermion serve`
+const _urlTok = new URLSearchParams(window.location.search).get("token");
+if (_urlTok) {
+  document.getElementById("tokenInput").value = _urlTok;
+  connectConsole();
+}
 </script>
 </body>
 </html>
