@@ -1,6 +1,6 @@
 # Kermion Architecture & Decision Records
 
-This document maps Kermion's runtime topology, Dual-Graph persistence schema, security trust boundaries, and foundational Architecture Decision Records (ADRs).
+This document maps Kermion's runtime topology, Dual-Graph persistence schema, security trust boundaries, and foundational Architecture Decision Records (ADRs). For Staff-level design trade-offs, rejected alternatives, empirical evidence, and residual failure modes, see [`DESIGN_DECISIONS.md`](DESIGN_DECISIONS.md).
 
 ---
 
@@ -68,7 +68,8 @@ flowchart LR
 | `src/kermion/hygiene.py` | Deterministic Pivot Hygiene Engine (CDN, sinkhole, parking, commercial VPS `/24`, bulk CA, MISP warninglists) |
 | `src/kermion/llm.py` | Model-agnostic router (Ollama, Gemini, Anthropic, OpenAI/OpenRouter/DeepSeek), FinOps budgets, cache-prefix split, size-only context telemetry |
 | `src/kermion/egress.py` | `NoiseProfile` (`quiet\|balanced\|aggressive`), TLP-safe SQLite disk TTL cache, `AsyncConnectorDispatcher` |
-| `src/kermion/mcp_server.py` | Built-in JSON-RPC 2.0 stdio MCP Server v2 (21 deterministic CTI tools, Zero-LLM-Key mode) |
+| `src/kermion/mcp_server.py` | Built-in JSON-RPC 2.0 stdio MCP Server v2 (`29` deterministic CTI tools, `--sidecar-only` BYO-MCP mode) |
+| `src/kermion/sidecar.py` | Zero-network Bring-Your-Own-MCP Sidecar kernel (`open_investigation`, `record_evidence`, `check_egress_guard`, `retract_evidence`, `get_factsheet`) |
 | `src/kermion/mcp_registry.py` & `mcp_transport.py` | External MCP client gateway (TOFU SHA-256 manifest pinning, poisoning scanner, cross-server exfil lattice) |
 | `src/kermion/ach.py`, `hypothesis_loop.py` & `admiralty.py` | Programmatic ACH (diagnosticity, `ABSENT_I`, Linchpin flip-test), active Information-Gain Gap orchestrator & anti-circular Admiralty 6×6 |
 | `src/kermion/reporting/` | 6 CTI StyleProfiles, FactSheet compiler, micro-slot generator, 5-tier Anti-Slop/ICD 203 linter, air-gapped HTML dossier |
@@ -77,7 +78,7 @@ flowchart LR
 | `src/kermion/rsi.py` & `dreamer.py` | Evidence-gated RSI shadow lessons (`off\|shadow\|inject`) and tool-free Dreamer consolidation |
 | `src/kermion/ml/` & `evals/` | Cascaded Stage-1 ML + Stage-2 LLM prompt-injection detector, closed-loop mitigation compiler (`CF-075`), 120-case noisy benchmark |
 | `src/kermion/telemetry/` | DuckDB + Parquet + BigQuery ANSI SQL multi-million-row Frontier AI abuse hunting engine |
-| `src/kermion/packs/` | Modular Defensive Domain Packs (`counter_ai`, `ai_threat_intel` MITRE ATLAS/FSF trace forensics) |
+| `src/kermion/packs/` | Modular Defensive Domain Packs (`counter_ai`, `ai_threat_intel` ATLAS/FSF trace forensics, `misuse_trajectory` multi-turn & cross-account sharding engine) |
 | `src/kermion/vti/poc_vetter.py` | Static Python AST trojanized CVE PoC malware vetter |
 | `go/egress-proxy/` | Zero-dependency Go 1.22 out-of-process HTTP/HTTPS `CONNECT` egress & SHA-256 recording proxy |
 
@@ -88,7 +89,8 @@ flowchart LR
 | Table | Graph Plane | Invariant |
 | :--- | :--- | :--- |
 | `entities` | Threat Reality | `UNIQUE(entity_type, canonical_value)` — deterministic deduplication across cases |
-| `evidence_receipts` | Provenance | Immutable `content_sha256` over canonical JSON payload + `root_origin_id` + `tainted_untrusted` |
+| `evidence_receipts` & `receipt_retractions` | Provenance | Immutable `content_sha256` canonical JSON + non-destructive append-only Belief Revision tombstones |
+| `tlp_sensitive_values` | Information Flow | Persistent Bell-LaPadula sensitive observable lattice (multi-encoding cross-MCP egress guard) |
 | `relationships` | Threat Reality | Every edge MUST reference a valid `evidence_receipt_id` (zero ungrounded edges) |
 | `investigations` | Exploration | Holds `tlp_level`, `pap_mode`, `max_hops`, `max_intents` FinOps/safety caps |
 | `exploration_nodes` & `exploration_edges` | Exploration | Captures `goal`, `intent`, `fact`, `hypothesis`, `hint`, `constraint`, `hygiene_block` |

@@ -143,7 +143,7 @@ sequenceDiagram
     Graph-->>Analyst: Linted ICD 203 Brief + Air-Gapped HTML + Self-Verifying ZIP Bundle
 ```
 
-Deep dives: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (package map, schema, trust boundaries, ADR-001–ADR-006) · [`docs/RESEARCH_REPORT.md`](docs/RESEARCH_REPORT.md) (full ablation tables & methodology) · [`docs/RSI.md`](docs/RSI.md) (3-loop bounded self-improvement contract) · [`SECURITY.md`](SECURITY.md).
+Deep dives: [`docs/DESIGN_DECISIONS.md`](docs/DESIGN_DECISIONS.md) (10 Staff-grade design trade-offs, rejected alternatives & real bugs caught) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (package map, schema, trust boundaries, ADR-001–ADR-006) · [`docs/RESEARCH_REPORT.md`](docs/RESEARCH_REPORT.md) (full ablation tables & methodology) · [`docs/RSI.md`](docs/RSI.md) (3-loop bounded self-improvement contract) · [`SECURITY.md`](SECURITY.md).
 
 ---
 
@@ -204,6 +204,10 @@ Starting purely from 2 seed IPs + 1 SHA-256 hash using passive OSINT + Pivot Hyg
 ### 7. Multi-Million-Row Frontier AI Abuse SQL Hunting (`kermion hunt-ai`)
 
 DuckDB columnar SQL + exported BigQuery Standard SQL playbooks hunting **Model Distillation**, **Jailbreak Fuzzing**, **AI-Accelerated Cyber-Ops**, and **Hijacked API Keys** (+ 2-hop recursive CTE sleeper-key pivots) over Parquet logs in seconds on a laptop.
+
+### 8. Formal Adversarial Property-Based Kernel Invariants (`tests/test_formal_kernel_invariants.py`)
+
+Continuous deterministic fuzzing (`1,000+` randomized adversarial trials in CI) verifying 5 core guarantees: (1) **Bell-LaPadula TLP lattice** across 8 encodings including multi-case Base64/Hex and zero-width Unicode smuggling, (2) **Non-Monotonic Belief Revision** tombstone consistency & corroboration preservation, (3) **SSRF & IPv6-Transition anti-bypass closure** (`0/300` NAT64/6to4/Teredo/CGNAT/metadata bypasses), (4) **Admiralty anti-circular echo immunity** & permutation invariance, and (5) **Single-bit ZIP tamper sensitivity** + 64-bit nonce quarantine escape resistance.
 
 ---
 

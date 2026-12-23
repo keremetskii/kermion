@@ -1,6 +1,6 @@
 {
   "project": "Kermion (ARTEX for CTI)",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "updated_at": "2026-12-23",
   "epics": [
     {
@@ -854,6 +854,16 @@
       "priority": "P0",
       "data_mode": "Local/Telemetry",
       "module": "src/kermion/packs/misuse_trajectory.py + src/kermion/evals/misuse_evasion_benchmark.py"
+    },
+    {
+      "id": "CF-080",
+      "epic": "E03",
+      "title": "Formal Adversarial Property-Based Kernel Invariant Suite (1,000+ randomized fuzz trials across 5 security/epistemic invariants) & Staff-Grade docs/DESIGN_DECISIONS.md",
+      "phase": "v0.3",
+      "status": "done",
+      "priority": "P0",
+      "data_mode": "Local",
+      "module": "tests/test_formal_kernel_invariants.py + docs/DESIGN_DECISIONS.md"
     }
   ]
 }

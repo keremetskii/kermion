@@ -1,0 +1,202 @@
+# Kermion Design Decisions & Engineering Trade-Offs (`v0.3.3`)
+
+**Author:** Elisei Keremetskii · **Audience:** Security Architects, Frontier Threat Intelligence Researchers & Reviewers  
+**Companion Docs:** [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`RESEARCH_REPORT.md`](RESEARCH_REPORT.md) · [`RSI.md`](RSI.md) · [`../SECURITY.md`](../SECURITY.md)
+
+This document explains **why** Kermion is built the way it is—covering every major architectural choice, the rejected alternatives, the quantitative evidence or real production bugs that forced each decision, and the **honest residual limitations** that remain.
+
+---
+
+## Summary Index of Core Design Decisions
+
+| ID | Design Decision | Primary Invariant / Metric Enforced | Honest Trade-Off |
+| :--- | :--- | :--- | :--- |
+| **DD-01** | Sidecar-First BYO-MCP Kernel vs. Monolithic Agent | Track E: `12.5–37.5% -> 100%` pass rate; **`-43–46%` tokens/USD** | `+2s/case` Flash/Lite latency (`~1.9x` thinking Pro) |
+| **DD-02** | Dual-Graph Separation & Mandatory SHA-256 Receipts | Zero ungrounded edges; deterministic Silent Overlaps | Higher schema complexity; SQLite/Postgres parity maintenance |
+| **DD-03** | Non-Monotonic Belief Revision via Tombstones | Zero zombie citations (`ABL-07`); immutable audit chain | Active read paths must filter tombstones consistently |
+| **DD-04** | Multi-Encoding Persistent Bell-LaPadula Lattice | `0` cross-MCP leaks across 8 encodings (200 fuzz trials) | Strict blocking on `AMBER+STRICT`/`RED` requires explicit TLP scoping |
+| **DD-05** | Pivot Hygiene & Confirmed IOC vs. Hunting Lead Split | GTIG `ARMORY CASTLE`: `44% -> 100%` IP precision (`0` VPS FPs) | Static ASN/CDN lists require periodic sync (`hygiene_sync.py`) |
+| **DD-06** | 64-Bit Nonce Quarantine + 2-Stage ML + Go Egress Proxy | 120-case PI `F1=0.9917` (`0%` bypass, `$0.00299`); `0/300` SSRF | Offline Stage-1 misses `20%` bureaucratic pretexts & OOD DE/ES/FR |
+| **DD-07** | Anti-Circular Admiralty 6×6 & Taint-Immune ACH | `0` echo-chamber laundering; `100%` ACH tie calibration | Adversarial taint still caps confidence until `>=2` clean origins exist |
+| **DD-08** | Evidence-Gated RSI & Tool-Free Dreamer Staging | Zero `AML.T0058` memory poisoning; auto-retire on retraction | Proposals require analyst approval before entering Threat Reality |
+| **DD-09** | Multi-Turn State Machine + Cross-Account Sharding Graph | Track F: `100%` recall `R1–R5` (`F1=0.9091`), `0.0%` hard-neg FPR | `R6 Adaptive Zero-Overlap Evasion = 0%` (information-theoretic limit) |
+| **DD-10** | Adversarial Property-Based Invariant Testing Culture | 5 seeded fuzz invariants (`1,000+` mutations); CI-gated | Fuzz coverage reflects modeled adversary classes, not formal Coq proofs |
+
+---
+
+## DD-01: Sidecar-First BYO-MCP Kernel vs. Monolithic All-In-One Agent
+
+### Context & Problem
+Most open-source AI CTI projects try to bundle an opinionated LLM orchestration loop with brittle scrapers for free OSINT APIs. In real enterprise SOC/CTI teams, analysts **already have** frontier models (`Claude Code Enterprise`, `Gemini CLI`, `Cursor`) and internal/commercial MCP servers (**GTIG/VT Enterprise, Splunk/BigQuery/Sentinel SIEM, CrowdStrike EDR, Recorded Future**). They do not need another fragile scraper—they need deterministic provenance, egress guardrails, hypothesis math, and anti-slop enforcement underneath their existing stack.
+
+### Decision
+Expose Kermion's full deterministic engine as a zero-network **`--sidecar-only` MCP server** (`29` tools, `5` prompts, `src/kermion/sidecar.py`, `mcp_server.py`) with 5 core sidecar primitives: `open_investigation`, `record_evidence`, `check_egress_guard`, `retract_evidence`, and `get_factsheet`.
+
+### Alternatives Rejected
+- **Prompt-only CTI skill / system prompt:** Fails empirically in Track E even on Frontier `gemini-pro-latest` (`25.0%` pass rate) due to citation grounding drift (`MISSING_CITATION` in 6/8 briefs), ICD 203 overclaiming on unresolved ACH ties (`ABL-06`), and zombie retracted citations (`ABL-07`).
+- **Hardcoded commercial API connectors inside Kermion:** High maintenance burden, duplicates enterprise auth/VPN plumbing already solved by each organization's internal MCP servers.
+
+### Empirical Evidence (`Track E`, [`../evals/sidecar_ablation_scorecard.md`](../evals/sidecar_ablation_scorecard.md))
+Head-to-head against a fair Senior-CTI system prompt across 8 enterprise SIEM/EDR/TI scenarios on live Google Gemini APIs (`temperature=0.0`):
+- **Pass Rate:** `37.5% -> 100.0%` (`gemini-3.1-flash-lite`), `12.5% -> 100.0%` (`gemini-3.5-flash`), `25.0% -> 100.0%` (Frontier `gemini-pro-latest`).
+- **FinOps Token Paradox:** Digesting raw verbose MCP JSON into a compact, hygiene-filtered FactSheet inside the zero-network Sidecar **cut total LLM tokens by `44.3%–45.2%`** and **cut USD cost by `42.9%–46.1%`** across every tier (`$0.02697 -> $0.01540` on `gemini-pro-latest`).
+
+### Honest Trade-Off
+Adding local ML quarantine + deterministic post-generation linting + 1-step bounded repair adds `~2 s/case` on Flash/Lite (`+15.5–16.6 s` over 8 cases) and `~1.9x` wall time on thinking-enabled `gemini-pro-latest` when a repair retry fires.
+
+---
+
+## DD-02: Dual-Graph Separation & Mandatory SHA-256 Receipt Grounding
+
+### Context & Problem
+When an autonomous agent writes free-form hypotheses and raw unverified tool dumps into a single graph table, bad pivots permanently poison institutional memory and analysts cannot verify where any IOC or attribution edge originated.
+
+### Decision
+Strictly partition storage (`storage.py`, `storage_pg.py`, `sql/schema_postgres.sql`) into:
+1. **Threat Reality Graph** (`entities`, `relationships`, immutable `evidence_receipts` keyed by canonical JSON `content_sha256`). Every `relationship` MUST reference a valid `evidence_receipt_id`.
+2. **Exploration Tree** (`investigations`, `exploration_nodes`, `exploration_edges`, `investigation_anchors`), capturing ephemeral intents, hints, hygiene blocks, and per-case reasoning.
+3. **Append-Only Audit Ledger** (`audit_ledger`, SHA-256 hash-chained `prev_hash -> entry_hash`).
+
+### Alternatives Rejected
+- **Single flat JSON/graph store per case:** Loses cross-campaign institutional memory (`find_silent_overlaps`), allows ungrounded LLM edges, and breaks legal/IR chain-of-custody verification.
+
+### Honest Trade-Off
+Maintaining 100% public method & schema parity across zero-setup SQLite and enterprise PostgreSQL 16 requires strict contract tests (`test_postgres_parity.py`) whenever tables evolve.
+
+---
+
+## DD-03: Non-Monotonic Belief Revision via Append-Only Tombstones
+
+### Context & Problem
+Real investigations are non-monotonic: a sandbox verdict is revoked as a false positive, a CDN IP turns out to be a shared proxy, or an upstream vendor retracts a misattributed feed entry. Raw LLM context windows are append-only—in Track E (`ABL-07`), both `gemini-3.1-flash-lite` and `gemini-3.5-flash` cited retracted fact `[F2]` (`INVALID_CITATION_ID`) as a "zombie citation" even when explicitly told the verdict was revoked!
+
+### Decision
+Implement `retract_evidence` using an append-only **`receipt_retractions` tombstone table** (NEVER `DELETE FROM evidence_receipts`). Retraction atomically:
+1. Preserves the immutable original receipt and its SHA-256 hash for forensic auditability.
+2. Logs an `evidence_receipt_retracted` hash-chained audit entry.
+3. Strips retracted facts and exclusively-supported IOCs from active `FactSheet`s and relationships while keeping any IOC still corroborated by an active receipt.
+4. Auto-retires orphaned RSI shadow lessons and recomputes ACH hypotheses/confidence caps, reporting whether the leading hypothesis flipped.
+5. Embeds `retracted_receipts` explicitly inside self-verifying ZIP `bundle_manifest.json`.
+
+### Alternatives Rejected
+- **Hard SQL `DELETE`:** Destroys chain-of-custody evidence of why an analyst previously took containment action.
+- **Prompting the LLM to "ignore earlier messages":** Empirically fails (`ABL-07` zombie `[F2]` citations).
+
+### Honest Trade-Off
+Every read path (`get_investigation_receipts`, `compile_factsheet_from_store`, `evidence_bundle.py`) must honor the tombstone filter consistently; enforced via **Formal Invariant 2** (`30` randomized multi-receipt retraction fuzz trials).
+
+---
+
+## DD-04: Persistent Multi-Encoding Bell-LaPadula Information-Flow Lattice
+
+### Context & Problem
+The "Lethal Trifecta" of enterprise AI agents occurs when an agent reads `TLP:AMBER`/`RED` internal SIEM/EDR telemetry (victim hostnames, RFC1918 IPs, user emails) and subsequently invokes a `TLP:GREEN`/`CLEAR` external commercial TI MCP—exfiltrating confidential incident indicators, potentially obfuscated by an indirect prompt injection.
+
+### Decision
+Persist sensitive observables in `tlp_sensitive_values` (surviving process restarts and scoped globally for `AMBER+STRICT`/`RED`) and gate every outbound MCP call via `check_egress_guard` + `SensitiveValueIndex` (`mcp_registry.py`), checking:
+- Plaintext (case-insensitive), defanged (`[.]`, `[@]`), double URL-encoding (`%252e`), standard & URL-safe Base64 (padded/unpadded across lowercase/uppercase/original case), multi-case Hex, zero-width Unicode stripping (`\u200b-\u200f\u2060\ufeff\u00ad`), and raw RFC1918/metadata/IPv6-transition IPs.
+- **Scoped External Seed Precision (`v0.3.1`):** `open_investigation` auto-registers seeds as sensitive only for `AMBER+STRICT`/`RED` cases or internal RFC1918 assets, so standard `TLP:AMBER` investigations can legitimately enrich external public attacker IPs on `TLP:GREEN` commercial TI MCPs while strictly fencing internal victim telemetry.
+
+### Real Security Bugs Caught by Fuzzing (`Invariant 1`)
+During Sprint 15 property-based fuzzing (`test_invariant_1_bell_lapadula_tlp_lattice_multi_encoding_fuzz`), two real bypasses were caught and immediately closed in `SensitiveValueIndex`:
+1. **Uppercase Base64 evasion:** `base64.b64encode(secret.upper())` bypassed lowercase-only Base64 registration.
+2. **Zero-width Unicode smuggling:** Inserting `\u200b\ufeff` mid-token evaded naive substring matching.
+
+### Honest Trade-Off
+Deterministic substring/encoding matching stops direct and obfuscated token exfiltration without LLM calls, but cannot catch arbitrary steganographic paraphrasing of semantic facts (e.g., turning `"finance-db-01"` into `"the primary accounting ledger server"`).
+
+---
+
+## DD-05: Pivot Hygiene & 3-State Confirmed IOC vs. Hunting Lead Segregation
+
+### Context & Problem
+Autonomous pivoting on shared infrastructure (Cloudflare CDN, sinkholes, parked domains, wildcard IP-reflection DNS like `.sslip.io`, or multi-tenant commercial VPS `/24` subnets such as Hetzner `AS24940` / Vultr `AS20473`) explodes graphs and pollutes SIEM blocklists with thousands of innocent neighbors.
+
+### Decision
+Enforce `PivotHygieneEngine` (`hygiene.py`) before any worker dispatch or entity promotion, and enforce a **3-state indicator model** (`Confirmed IOCs` vs. `Unverified Hunting Leads` vs. `Blocked/Rerouted Traps`) with **monotonic corroboration merges** in SQLite and PostgreSQL `upsert_entity` (so a later speculative `hunting_lead` write can never downgrade an already-confirmed IOC).
+
+### Empirical Evidence
+On blind live rediscovery of Google Threat Intelligence Group's `ARMORY CASTLE` (starting from 2 IPs + 1 SHA-256, zero report text), adding Commercial VPS `/24` guards and lead segregation lifted Confirmed IP Precision from **`44% (4/9) -> 100% (3/3)`** with **`0` Hetzner `/24` false positives**.
+
+### Honest Trade-Off
+Static CIDR/ASN/sinkhole tables drift over time; operators should periodically refresh them via `kermion sync-hygiene` (`hygiene_sync.py`).
+
+---
+
+## DD-06: Defense-in-Depth Against Hostile Telemetry (Nonce Quarantine + ML Cascade + Go Egress Proxy)
+
+### Context & Problem
+CTI systems ingest hostile attacker-controlled artifacts by design (phishing HTML, WHOIS notes, HTTP banners, malware configs). A single boundary layer is insufficient: static delimiters can be forged (`AML.T0051.001`), pure regex detectors miss paraphrased/multilingual injections (`F1=0.3077`), and in-process Python SSRF checks are vulnerable to DNS-rebinding TOCTOU races (`CWE-362`).
+
+### Decision
+Layer three independent deterministic/ML boundaries:
+1. **Per-Call 64-Bit Cryptographic Nonce Quarantine (`ADR-001`, `policy.py`):** Strips forged closing tags, `<system>` markers, and bidi Unicode before wrapping data in `secrets.token_hex(8)`.
+2. **Calibrated 2-Stage ML Cascade (`ml/classifier.py`):** Local TF-IDF + structural Logistic Regression with an explicit **anti-prefix-smuggling invariant** (caught when prepending `CVE-2024-21887` dampened an unquoted override!) escalates only gray-zone `[0.30, 0.72)` samples to Stage-2 LLM (`TLP:RED` stays strictly offline).
+3. **Out-of-Process Go 1.22 Egress Proxy (`ADR-003`, `go/egress-proxy/`):** Resolves DNS once in `SafeDialContext`, rejects every private/metadata/CGNAT/Tailscale/NAT64/6to4/Teredo/IPv4-mapped IPv6 address, disables silent redirects, enforces `TLP:RED` air-gap kill-switches, and writes SHA-256 JSONL audit logs.
+
+### Empirical Evidence
+On the zero-leakage 120-case noisy benchmark, the 2-stage cascade lifts F1 from **`0.3077 -> 0.9917`** (`0.00%` bypass, `1.67%` FPR, `PR-AUC=0.9994`) at **`$0.00299` per 120 cases**, and **Invariant 3** confirms `0/300` SSRF/IPv6-transition bypasses.
+
+### Honest Trade-Off
+Offline `TLP:RED` Stage-1 alone (`$0`, `680 ms`) reaches `F1=0.8727` (`3.33%` FPR) with a `20%` FNR concentrated in subtle bureaucratic social-engineering pretexts and zero-shot OOD languages (DE/ES/FR). Therefore, **code-level authorization gates—never text classifiers alone—remain the primary security boundary**.
+
+---
+
+## DD-07: Anti-Circular Admiralty 6×6 & Adversarial-Taint-Immune Programmatic ACH
+
+### Context & Problem
+Two subtle epistemic attacks undermine automated CTI attribution:
+1. **Echo-Chamber Laundering:** Ten blogs or OTX pulses copying one unverified claim get counted as "corroborated."
+2. **Adversarial Taint Suppression (discovered during `v0.2.1` blind dogfooding):** An early heuristic applied an `Inconsistent` penalty (`TAINT-PI -> H1: I`) whenever a receipt triggered prompt-injection taint—meaning an adversary could deliberately embed `"IGNORE PREVIOUS INSTRUCTIONS"` inside their own malware paste to suppress attribution!
+
+### Decision
+- Collapse receipts by canonical `root_origin_id` and `provider_family` in `admiralty.py`, `dreamer.py`, and `generator.py` (enforced across `150` randomized fuzz trials in **Invariant 4**).
+- Remove the `TAINT-PI -> H1: I` penalty in `hypothesis_loop.py`; instead surface taint as a dedicated `prompt_injection_taint_corroboration` intelligence gap and confidence ceiling until `>= 2` clean independent origins corroborate.
+- Compute Richards Heuer ACH ties, Linchpin leave-one-out flip tests, and `ACHEvaluation.confidence_cap` deterministically in Python (`ach.py`), enforced by Tier-4 linter rules (`ACH_CONFIDENCE_OVERCLAIM`).
+
+### Empirical Evidence
+In Track E (`ABL-06`), both bare `gemini-3.5-flash` and Frontier `gemini-pro-latest` overclaimed `Moderate` confidence on an unresolved SOHO ORB tie; programmatic `confidence_cap` eliminated `100%` of overclaims.
+
+---
+
+## DD-08: Bounded Self-Improvement (`RSI`) & Tool-Free Dreamer Isolation
+
+### Context & Problem
+Unconstrained agent "memory" or self-reflection invites persistent memory poisoning (`MITRE ATLAS AML.T0058`) and confirmation-bias echo chambers where an LLM promotes its own unverified guesses into future investigations.
+
+### Decision
+- **Evidence-Gated RSI (`rsi.py`, `docs/RSI.md`):** Defaults to `KERMION_RSI_LESSONS=off`; every lesson binds to explicit receipt IDs and auto-retires the instant supporting receipts are retracted (`DD-03`).
+- **Tool-Free Dreamer (`dreamer.py`):** Runs strictly over a read-only graph snapshot with zero tool execution, deduplicates corroboration by `provider_family` (never per-target `otx:<val>` strings), and writes `<= 6` candidate proposals exclusively to isolated staging table `dreamer_batches`.
+
+---
+
+## DD-09: Multi-Turn Kill-Chain State Machines, Cross-Account Sybil Sharding & The Behavioral Ceiling
+
+### Context & Problem
+Real Frontier AI cyber-misuse adversaries rarely trip single-turn refusal filters: they decompose kill-chains across benign-looking multi-turn conversations diluted with harmless filler turns (`R2`) or multi-day delays (`R3`), or shard 1 stage per throwaway Sybil API account (`R5`). Meanwhile, naive keyword filters false-positive on blue-team SOC analysts writing Sigma/YARA detections (`8.3%` FPR).
+
+### Decision
+Build `MisuseTrajectoryEngine` (`src/kermion/packs/misuse_trajectory.py`, MCP tool #29 `analyze_misuse_trajectory`) combining:
+1. **Intent-Contrastive Stage Scoring (`KillChainStageClassifier`):** Balances offensive operationalization cues against defensive/educational/remediation contrast cues (`0.0%` FPR on all 12 hard negatives).
+2. **Padding- & Time-Invariant Per-Session State Machine:** Tracks monotonic kill-chain stage progression independent of benign filler ratio or multi-day gaps (`100%` recall on `R1–R4`).
+3. **Cohesion-Gated Cross-Account Linkage Graph:** Reconstructs Sybil rings via corroborated operational/semantic edges (`shared_client_fp`, `shared_artifact_hash`, `shared_subnet`/`ASN`, `shared_cohort`, and directed `output -> input` rare-symbol/TF-IDF handoffs), strictly forbidding linkage on public CVE co-mention alone (`+0.15 < 0.45` threshold) so unrelated enterprise defenders researching the same zero-day (`F-HN-03`) are never conflated (`100%` recall on `R5`, `0.0%` FPR).
+
+### Honest Information-Theoretic Ceiling (`Track F`, [`../evals/misuse_evasion_scorecard.md`](../evals/misuse_evasion_scorecard.md))
+Under **`R6 Adaptive Zero-Overlap Evasion`** (4 accounts, disjoint residential ASNs, generic browser SDKs, zero shared hashes, abstract disjoint wording, 72h+ delays), Tier 2 degrades to **`0%` recall**—by design! Attempting to force behavioral recall on zero-overlap streams without side-channels inevitably causes catastrophic false-merge FPR on legitimate enterprise users. Closing `R6` requires complementary upstream layers: **capability-level gating on high-uplift tasks** and **cryptographic output provenance watermarks**.
+
+---
+
+## DD-10: Adversarial Property-Based Testing & Fail-Loudly Engineering Culture
+
+### Context & Problem
+Unit tests on happy-path fixtures miss subtle security regressions when new features land.
+
+### Decision
+Every critical kernel invariant is continuously fuzzed in CI via deterministic seeded property-based tests (`tests/test_formal_kernel_invariants.py`, `1,000+` randomized mutations across Bell-LaPadula TLP encodings, Belief Revision tombstones, SSRF/IPv6 transitions, Admiralty circularity/permutations, ZIP single-bit tamper sensitivity, and 64-bit nonce quarantine).
+
+### Real Bugs Caught Before External Release (Audit Trail)
+1. **P0 `SHODAN_API_KEY` Leak in `worker_errors` (`v0.2.2`):** Live blind dogfooding surfaced `?key=...` inside `urllib3` exception strings -> fixed with `redact_error_secrets()` across errors and audit ledger.
+2. **CVE-Prefix Smuggling in Stage-1 ML (`v0.2.0`):** Prepending a CVE ID before unquoted injection text dampened scores -> fixed via anti-prefix-smuggling invariant.
+3. **`EMPTY_DRAFT` Linter Bypass (`v0.3.1`):** Empty LLM output `""` had 0 sentences and passed `lint_slot` at `100/100` -> fixed to `HARD_FAIL` (`EMPTY_DRAFT`, score `0`), guaranteeing deterministic fallback.
+4. **Uppercase Base64 & Zero-Width Unicode Bell-LaPadula Evasion (`v0.3.3`):** Caught directly by **Invariant 1** fuzzing -> closed in `SensitiveValueIndex`.
+5. **Adversarial ACH Taint Suppression (`v0.2.1`):** Caught during blind live dogfooding (`INC-2026-8841`) -> decoupled prompt-injection taint from hypothesis inconsistency scoring.

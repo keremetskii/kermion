@@ -2,6 +2,17 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.3.3] - 2026-12-23
+
+**Formal Property-Based Kernel Invariants, Bell-LaPadula Fuzzing Hardening & Staff Architecture Reference Release.** Closes the `v0.3.x` Frontier Sidecar hardening series with continuous adversarial fuzzing across 5 core kernel invariants and a complete Staff-grade architectural trade-off reference.
+
+### Security
+- **Multi-Case Base64/Hex & Zero-Width Unicode Smuggling Hardening (`src/kermion/mcp_registry.py`):** Closed two real Bell-LaPadula egress bypasses uncovered by `Invariant 1` fuzzing—registering uppercase, lowercase, and original-case Base64/URL-safe Base64/Hex variants in `SensitiveValueIndex` and stripping invisible zero-width formatting characters (`\u200b-\u200f\u2060\ufeff\u00ad`) across all inspection views.
+
+### Added
+- **5 Formal Adversarial Property-Based Kernel Invariants (`tests/test_formal_kernel_invariants.py`, `CF-080`):** Deterministic seeded fuzzing suite (`1,000+` randomized adversarial trials in CI) verifying Bell-LaPadula TLP information-flow monotonicity across 8 encodings, Non-Monotonic Belief Revision tombstone consistency, SSRF & IPv6-transition anti-bypass closure (`300` private/metadata/NAT64/6to4/Teredo trials), Admiralty anti-circular echo immunity & permutation invariance (`150` trials), single-bit ZIP evidence bundle tamper detection (`20` mutations), and 64-bit nonce quarantine boundary-spoof resistance (`100` trials).
+- **Staff-Grade Architecture & Trade-Off Reference (`docs/DESIGN_DECISIONS.md`):** Documents 10 core design decisions (`DD-01`–`DD-10`), rejected alternatives, empirical evidence across Tracks A–F, real pre-release security bugs caught, and honest residual limitations; refreshed [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`README.md`](README.md).
+
 ## [0.3.2] - 2026-12-23
 
 **Frontier AI Multi-Turn Kill-Chain Escalation, Cross-Account Task Sharding & Adversarial Evasion Stress-Test Release.** Expands Kermion's Frontier Safety Framework (FSF) Cyber Misuse telemetry stack beyond single-session heuristics to detect stealthy multi-turn decomposition and Sybil task sharding while publishing an honest adversarial recall degradation curve.
