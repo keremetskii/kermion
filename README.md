@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/license-Apache--2.0-58a6ff?style=flat-square" alt="Apache-2.0 License" />
   <img src="https://img.shields.io/badge/python-3.11%2B-6366f1?style=flat-square" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/go-1.22%20egress%20proxy-00add8?style=flat-square" alt="Go 1.22 Egress Proxy" />
-  <img src="https://img.shields.io/badge/MCP-21%20tools%20(Zero--LLM--Key)-a855f7?style=flat-square" alt="MCP v2 Server" />
+  <img src="https://img.shields.io/badge/MCP-23%20tools%20(Zero--LLM--Key)-a855f7?style=flat-square" alt="MCP v2 Server" />
   <img src="https://img.shields.io/badge/default-PAP%3APASSIVE__ONLY-3fb950?style=flat-square" alt="Passive Only" />
 </p>
 
@@ -78,7 +78,7 @@ Most "AI Threat Intelligence agents" fail in real SOC and CTI workflows for four
 
 Already using **Claude Code Enterprise**, **Google Gemini CLI**, or **Cursor** at work? You do **not** need a separate LLM API key.
 
-Run Kermion as a local stdio MCP server (`21` deterministic CTI tools + `3` structured analyst prompts) under a hard `--tlp-max` ceiling—your host frontier model handles strategy while Kermion keeps the receipts, enforces hygiene, runs hypothesis-driven ACH gap analysis, fingerprints C2/AiTM/ClickFix infrastructure, clusters campaigns semantically, hunts Parquet telemetry in DuckDB, and exports self-verifying ZIP bundles:
+Run Kermion as a local stdio MCP server (`23` deterministic CTI tools + `4` structured analyst prompts) under a hard `--tlp-max` ceiling—your host frontier model handles strategy while Kermion keeps the receipts, enforces hygiene, runs hypothesis-driven ACH gap analysis, persists host-agent ACH & linted sections into HTML/ZIP deliverables, auto-hydrates C2/AiTM/ClickFix infrastructure fingerprinting from the Dual-Graph, clusters campaigns semantically, and hunts Parquet telemetry in DuckDB:
 
 ```json
 {
@@ -97,11 +97,11 @@ Run Kermion as a local stdio MCP server (`21` deterministic CTI tools + `3` stru
 ```
 
 <details>
-<summary><b>All 21 Built-In MCP Tools</b> (click to expand)</summary>
+<summary><b>All 23 Built-In MCP Tools</b> (click to expand)</summary>
 
 | Category | MCP Tools |
 | :--- | :--- |
-| **Investigation & Dual-Graph** | `investigate_indicator`, `ingest_advisory_text`, `check_pivot_hygiene`, `fingerprint_infrastructure`, `list_investigations`, `search_intel_graph`, `find_silent_overlaps`, `get_verified_receipts`, `verify_audit_ledger` |
+| **Investigation & Dual-Graph** | `investigate_indicator`, `ingest_advisory_text`, `check_pivot_hygiene`, `fingerprint_infrastructure`, `list_investigations`, `search_intel_graph`, `get_entity_details`, `find_silent_overlaps`, `get_verified_receipts`, `get_receipt_detail`, `verify_audit_ledger` |
 | **Hypothesis Reasoning & Deliverables** | `propose_hypothesis_driven_step`, `evaluate_ach_matrix`, `evaluate_framework`, `lint_cti_draft`, `export_investigation_artifacts`, `export_evidence_bundle`, `dreamer_reflect` |
 | **Frontier AI Defense, ML & Triage** | `hunt_ai_telemetry_parquet`, `scan_agent_trace`, `cluster_campaigns`, `triage_security_artifact` (`alias \| ssvc \| fake_poc`), `knowledge_lookup` |
 

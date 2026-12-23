@@ -2,6 +2,28 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.2.1] - 2026-12-23
+
+Hardening release resolving 7 real-world bugs uncovered by live blind Frontier LLM agent dogfooding (`INC-2026-8841`, zero web search, zero LLM API key).
+
+### Security
+- **Adversarial ACH Taint Immunity (`src/kermion/hypothesis_loop.py`):** Removed the `TAINT-PI -> H1: I` penalty so adversaries cannot deliberately inject prompt-injection payloads into pastes to suppress or flip `H1` in auto-ACH; tainted receipts now surface as a dedicated `prompt_injection_taint_corroboration` gap and confidence ceiling only when clean independent origins `< 2`.
+- **Wildcard IP-Reflection DNS Hygiene (`src/kermion/hygiene.py`):** Added deterministic `REROUTE` quarantine (`wildcard_ip_reflection_dns`) for dynamic IP-reflection services (`.sslip.io`, `.nip.io`, `.xip.io`, `.lvh.me`, `.localtest.me`, `.traefik.me`) so they never leak into Confirmed IOC blocklists.
+- **Defanged Report Objective Header (`src/kermion/reporting/generator.py`):** Report metadata headers now deterministically defang raw IPv4s (including CDN decoys) and URLs inside `Objective / PIR`.
+
+### Added
+- **MCP v2 Inspection & Persistence Tools (`src/kermion/mcp_server.py`, now 23 built-in tools):**
+  - `get_receipt_detail`: inspects sanitized/nonce-quarantined raw JSON payloads of immutable SHA-256 receipts under the TLP ceiling.
+  - `get_entity_details`: inspects full Dual-Graph entity attributes (Shodan banners/JARM/TLS/HTTP headers, NVD CVSS/CWEs, CISA KEV refs, MalwareBazaar signatures, OTX pulses) and incident relationships.
+  - Persisted `evaluate_ach_matrix(investigation_id=...)` (returning `is_tie` and `confidence_cap`) and `lint_cti_draft(..., save_if_passed=true)` plus inline `custom_sections` on `export_investigation_artifacts` and `export_evidence_bundle` so host Frontier agents' verified BLUF and ACH matrices render directly into `report.md`, `report_interactive.html`, and ZIP bundles.
+  - Auto-hydrated `fingerprint_infrastructure(target=..., investigation_id=...)` pulling stored Shodan/VT/InternetDB/certificate/URL attributes straight from the Dual-Graph.
+- **Worker Error Telemetry (`src/kermion/engine.py`, `mcp_server.py`):** `InvestigationSummary` and `investigate_indicator` now expose `connectors_attempted`, `connectors_succeeded`, `connectors_failed`, `worker_errors`, `unexplored_remaining`, and `hunting_leads` so DNS/network/API failures never masquerade as silent 0-fact completions.
+
+### Fixed
+- **Smoking-Gun Receipt & Fact Richness (`keyless_osint.py`, `tier1_osint.py`):** Deduplicated OTX pulse titles across all pulses (surfacing up to 8 unique titles), retained CISA KEV `cwes`/`dueDate`/`shortDescription`/`notes`, surfaced MalwareBazaar `signature`/`file_type`/`file_arch`/`first_seen`/`tags`, retained NVD 2.0 `description`/`cwes`/`cvss_vector`, and preserved Shodan banners/JARM/TLS/HTTP/SSH/favicon + VirusTotal TLS certificate attributes.
+- **Accurate IOC Promotion & Digest Filtering (`tier1_osint.py`, `reporting/generator.py`):** Historical OTX/Validin pDNS neighbors now start as segregated `hunting_lead`s rather than Confirmed IOCs; multi-comma / >55-char newsletter digest strings are excluded from `EntityType.INTRUSION_SET`; MalwareBazaar/ThreatFox hits auto-promote corroborated hashes out of Hunting Leads into Confirmed IOCs; fixed negative CISA KEV text matching bug.
+- **Hypothesis Loop, Dreamer, Diamond Model, SSVC & Aliases (`hypothesis_loop.py`, `dreamer.py`, `frameworks.py`, `org_context.py`, `aliases.py`):** Aligned `PREFERRED_CONNECTORS_BY_TYPE` with exact connector names (`nvd_api_2`, `crt_sh`, `abusech_malwarebazaar`); restricted `cdn_origin_unwrap` gaps strictly to CDN traps (excluding ISP/VPS PTRs and `sslip.io`); excluded 0-hit negative receipts and commercial VPS ASNs (`AS20473`, etc.) from Dreamer corroboration and matched hygiene `contradicts` lineage accurately; stopped classifying attacker-IP OpenSSH CPEs / RDAP abuse contacts as `Victim / Targeting` in `diamond_model` while surfacing KEV-affected victim products; added `cvss` & `automatable` support to `evaluate_ssvc` and MCP `triage_security_artifact`; added `UNC6201`, `UNC5221`/`VerdantBamboo`, `BRICKSTORM`, and `GRIMBOLT` alias entries.
+
 ## [0.2.0] - 2026-12-23
 
 ### Security
