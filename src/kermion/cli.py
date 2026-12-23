@@ -892,5 +892,58 @@ def mcp_pin_cmd(config_path: str, lockfile: str) -> None:
     click.echo(f"Pinned {pinned_total} tool manifest(s) -> {Path(lockfile).resolve()}")
 
 
+@main.command("bundle-export")
+@click.argument("investigation_id")
+@click.option("--db", default="kermion_data/kermion.db", help="Path to Kermion SQLite DB.")
+@click.option("--out", required=True, help="Output .zip path for the self-verifying evidence bundle.")
+@click.option("--style", default="campaign_attribution", help="Report StyleProfile ID.")
+@click.option("--write-sha256", is_flag=True, help="Also write an adjacent .sha256 checksum file.")
+def bundle_export_cmd(
+    investigation_id: str,
+    db: str,
+    out: str,
+    style: str,
+    write_sha256: bool,
+) -> None:
+    """Export an offline self-verifying ZIP evidence bundle (reports, STIX 2.1, SHA-256 receipts, manifest)."""
+    from .evidence_bundle import export_evidence_bundle_zip
+
+    store = DualGraphStore(db)
+    try:
+        res = export_evidence_bundle_zip(
+            store,
+            investigation_id,
+            out,
+            style_id=style,
+            write_sha256_sidecar=write_sha256,
+        )
+        click.echo(
+            f"[OK] Exported evidence bundle -> {res.zip_path.resolve()} "
+            f"({res.total_bytes:,} bytes, {res.entry_count} entries, {res.receipt_count} receipts)"
+        )
+        click.echo(f"Archive SHA-256: {res.archive_sha256}")
+    finally:
+        store.close()
+
+
+@main.command("verify-bundle")
+@click.argument("zip_path", type=click.Path(exists=True))
+@click.option("--sha256", "expected_sha256", default=None, help="Independent expected archive SHA-256 digest.")
+@click.option("--json-out", is_flag=True, help="Print machine-readable JSON verification report.")
+def verify_bundle_cmd(zip_path: str, expected_sha256: str | None, json_out: bool) -> None:
+    """Verify a Kermion ZIP evidence bundle strictly in-place (zero disk extraction)."""
+    import json as _json
+
+    from .evidence_bundle import verify_evidence_bundle_zip
+
+    report = verify_evidence_bundle_zip(zip_path, expected_archive_sha256=expected_sha256)
+    if json_out:
+        click.echo(_json.dumps(report.to_dict(), indent=2))
+    else:
+        click.echo(report.to_markdown())
+    if not report.ok:
+        raise SystemExit(1)
+
+
 if __name__ == "__main__":
     main()
