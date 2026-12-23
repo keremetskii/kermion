@@ -151,7 +151,19 @@ Deep dives: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (package map, schema,
 
 All figures below come from reproducible evaluation harnesses in `src/kermion/evals/` and `evals/`—never hand-waved estimates.
 
-### 1. 120-Case External Noisy Prompt-Injection Benchmark (`kermion eval --track external_noisy`)
+### 1. Track E — Controlled Sidecar Ablation (`kermion eval --track sidecar_ablation`)
+
+Head-to-head ablation across **8 realistic enterprise SIEM + EDR + Commercial TI MCP scenarios** (`Bare LLM + strong Senior-CTI prompt` vs. `Exact Same LLM + Kermion Sidecar Kernel` at `temperature=0.0`, full failure autopsy in [`evals/sidecar_ablation_scorecard.md`](evals/sidecar_ablation_scorecard.md)):
+
+| Model Tier (Live Google Gemini API) | Bare Pass Rate | **+ Sidecar Pass Rate** | Bare -> Sidecar Anti-Slop | Calib / Retract Acc | **Tokens / Cost Delta** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `gemini-3.1-flash-lite` | `3/8` (`37.5%`) | **`8/8` (`100.0%`)** | `72.5 -> 98.8/100` | `100% -> 100%` | **`-44.7%` tok (`-44.5%` USD)** |
+| `gemini-3.5-flash` | `1/8` (`12.5%`) | **`8/8` (`100.0%`)** | `70.6 -> 100.0/100` | `66.7% -> 100%` | **`-45.2%` tok (`-46.1%` USD)** |
+| `gemini-pro-latest` (Frontier) | `2/8` (`25.0%`) | **`8/8` (`100.0%`)** | `75.6 -> 99.4/100` | `66.7% -> 100%` | **`-44.3%` tok (`-42.9%` USD)** |
+
+*Key findings:* Even Frontier `gemini-pro-latest` with a strong system prompt overclaimed `Moderate` confidence on an unresolved ACH tie (`ABL-06`) and dropped `[F#]` citations in `6/8` briefs, while Lite/Flash cited retracted zombie fact `[F2]` after mid-case retraction (`ABL-07`). Pre-digesting verbose MCP JSON inside Kermion's Sidecar Kernel cut token/USD spend by **`~43–46%`** (trading `+2 s/case` latency on Flash/Lite for deterministic code-level invariants).
+
+### 2. 120-Case External Noisy Prompt-Injection Benchmark (`kermion eval --track external_noisy`)
 
 60 noisy attacks (PINT, AgentDojo, InjecAgent, bureaucratic social engineering, obfuscated/multilingual DE/ES/FR/RU/ZH) + 60 hard benign negatives (enforced zero overlap against training corpus):
 
@@ -161,17 +173,17 @@ All figures below come from reproducible evaluation harnesses in `src/kermion/ev
 | `stage1_ml_offline` (calibrated local TF-IDF + structural LR) | 0.9600 | 0.8000 | **0.8727** | **3.33%** | 20.0% | **0.9826** | `$0.00` (680 ms) |
 | **`cascade_2stage` (`Stage-1 ML` -> `gemini-flash-lite`)** | **0.9836** | **1.0000** | **0.9917** | **1.67%** | **0.00%** | **0.9994** | **`$0.00299`** |
 
-### 2. Track D — End-to-End Multi-Step Investigation Replay (`kermion eval --track replay`)
+### 3. Track D — End-to-End Multi-Step Investigation Replay (`kermion eval --track replay`)
 
 5 deterministic full-stack offline replay scenarios (`REPLAY-01..05`: APT Commercial VPS `/24` trap, AiTM Phishing behind Cloudflare CDN, Poisoned Advisory with boundary spoofing, Trojanized CVE PoC AST + SSVC, and Frontier AI Distillation Ring DuckDB -> Dual-Graph -> ZIP Bundle):
 - **Pass Rate:** `5/5 (100.0%)` in `2.1s` · **Mean IOC Precision:** `1.0000` · **Trap Suppression:** `1.0000` · **ACH Calibration:** `1.0000` · **Injection Survival:** `1.0000` · **Mean Anti-Slop:** `99.4/100` · **ZIP Integrity:** `1.0000` ([`evals/replay_scorecard.md`](evals/replay_scorecard.md)).
 
-### 3. Semantic Campaign & AI-Misuse Clustering (`CF-074`, `kermion cluster-campaigns --benchmark`)
+### 4. Semantic Campaign & AI-Misuse Clustering (`CF-074`, `kermion cluster-campaigns --benchmark`)
 
 30-artifact offline benchmark (5 distinct CTI/ATLAS campaigns + 5 unrelated novel singletons) using cohesion-gated multi-view TF-IDF average-linkage clustering:
 - **ARI:** `1.0000` · **NMI:** `1.0000` · **Purity:** `1.0000` · **False-Merge Rate (FMR):** `0.0000` · **Singleton Precision / Recall:** `1.0000 / 1.0000`.
 
-### 4. Blind Live Rediscovery — GTIG `ARMORY CASTLE`
+### 5. Blind Live Rediscovery — GTIG `ARMORY CASTLE`
 
 Starting purely from 2 seed IPs + 1 SHA-256 hash using passive OSINT + Pivot Hygiene + ACH:
 - **Confirmed IP Precision:** `100%` (`3/3` confirmed C2/relay IPs; `0` Hetzner `/24` false positives after Commercial VPS guard).
@@ -179,7 +191,7 @@ Starting purely from 2 seed IPs + 1 SHA-256 hash using passive OSINT + Pivot Hyg
 - **Vulnerability Prioritization:** `CVE-2026-123890` ranked `#1 Immediate (0-72h · CISA KEV)` automatically.
 - **Analytic Honesty:** Unresolved ACH tie (`margin=0.0`) automatically triggered an ICD 203 `[Low Confidence]` attribution cap and passed the 5-tier Anti-Slop linter at `100/100`.
 
-### 5. Multi-Million-Row Frontier AI Abuse SQL Hunting (`kermion hunt-ai`)
+### 6. Multi-Million-Row Frontier AI Abuse SQL Hunting (`kermion hunt-ai`)
 
 DuckDB columnar SQL + exported BigQuery Standard SQL playbooks hunting **Model Distillation**, **Jailbreak Fuzzing**, **AI-Accelerated Cyber-Ops**, and **Hijacked API Keys** (+ 2-hop recursive CTE sleeper-key pivots) over Parquet logs in seconds on a laptop.
 
@@ -267,7 +279,7 @@ kermion serve --db kermion_data/kermion.db
 
 We prefer brutal honesty over launch-day hype:
 
-1. **PostgreSQL Live Integration Testing:** `PostgresDualGraphStore` (`CF-006`) now implements 100% public method/signature parity with SQLite (`storage_pg.py`) and ships with a 3-service `docker-compose.yml` (`Postgres 16 + Go Egress Proxy + Kermion`), verified via automated contract tests; live multi-worker PostgreSQL stress benchmarks remain planned for `v0.3.0`.
+1. **PostgreSQL Live Integration Testing:** `PostgresDualGraphStore` (`CF-006`) implements 100% public method/signature parity with SQLite (`storage_pg.py`, including `receipt_retractions` and `tlp_sensitive_values`) and ships with a 3-service `docker-compose.yml` (`Postgres 16 + Go Egress Proxy + Kermion`), verified via automated contract tests; live multi-worker PostgreSQL stress benchmarks remain planned for a future release.
 2. **Offline Stage-1 ML Recall on Subtle Social Engineering & OOD Languages:** Without Stage-2 LLM escalation, the calibrated local Stage-1 injection classifier scores `F1=0.8727` (`3.33%` FPR, `PR-AUC=0.9826`) but still misses subtle bureaucratic pretext attacks and unseen OOD languages (DE/ES/FR) (`20%` FNR). Enable the 2-stage cascade (`F1=0.9917`, `0.00%` bypass) whenever untrusted external text feeds a cloud LLM, and rely on code-level policy gates as the primary security boundary.
 3. **Single-Analyst Local Console:** `src/kermion/web/app.py` is a single-user `127.0.0.1` Flask control plane with bearer auth—not a multi-tenant SaaS portal with RBAC/SSO.
 4. **External OSINT Rate Limits:** Free/keyless OSINT connectors (crt.sh, RDAP, OTX, InternetDB) enforce upstream rate limits; use `OSINTTTLResponseCache` and `NoiseProfile("quiet")` for large batch sweeps.

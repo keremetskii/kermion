@@ -1,6 +1,6 @@
 # Kermion Technical Report: Eliminating Graph Explosion, AI Slop, and Indirect Prompt Injection in Autonomous Threat Intelligence
 
-**Author:** Elisei Keremetskii · **Version:** `v0.2.0` · **License:** `Apache-2.0`  
+**Author:** Elisei Keremetskii · **Version:** `v0.3.1` · **License:** `Apache-2.0`  
 **Repository:** [github.com/keremetskii/kermion](https://github.com/keremetskii/kermion)
 
 ---
@@ -9,7 +9,9 @@
 
 Deploying Large Language Models (LLMs) directly onto Cyber Threat Intelligence (CTI) workflows routinely fails across four axes: (1) **infrastructure graph explosion** on shared CDNs, commercial VPS subnets, and sinkholes; (2) **hallucinated claims and ICD 203 violations ("AI slop")**; (3) **indirect prompt injection, MCP tool poisoning, and SSRF bypasses** (`MITRE ATLAS AML.T0051.001 / AML.T0060`, `CWE-918`); and (4) **unverifiable analytical prose** lacking cryptographic provenance.
 
-**Kermion** resolves these failure modes by treating the LLM strictly as a bounded strategist operating over a deterministic, receipt-keeping Dual-Graph kernel. Across four reproducible quantitative benchmarks—including a zero-leakage **120-case noisy prompt-injection benchmark**, a **blind live rediscovery of Google Threat Intelligence Group's `ARMORY CASTLE` campaign**, a **30-artifact semantic campaign clustering benchmark**, and a **5-scenario full-stack replay suite**—we demonstrate:
+**Kermion** resolves these failure modes by treating the LLM strictly as a bounded strategist operating over a deterministic, receipt-keeping Dual-Graph kernel—deployed either standalone or as a zero-network **Bring-Your-Own-MCP Sidecar** alongside enterprise SIEM, EDR, and commercial TI MCP servers. Across five reproducible quantitative benchmarks—including a zero-leakage **120-case noisy prompt-injection benchmark**, a **blind live rediscovery of Google Threat Intelligence Group's `ARMORY CASTLE` campaign**, a **30-artifact semantic campaign clustering benchmark**, a **5-scenario full-stack replay suite**, and a **head-to-head Controlled Sidecar Ablation (`Track E`) across 3 live Google Gemini tiers**—we demonstrate:
+
+- **Controlled Sidecar Ablation (`Track E`, Bare LLM vs. Same LLM + Kermion Sidecar):** Across 8 enterprise SIEM+EDR+Commercial TI MCP scenarios on real Google Gemini APIs (`temperature=0.0`), adding Kermion Sidecar lifts overall pass rate from **`37.5% -> 100.0%`** (`gemini-3.1-flash-lite`), **`12.5% -> 100.0%`** (`gemini-3.5-flash`), and **`25.0% -> 100.0%`** (Frontier `gemini-pro-latest`), eliminates zombie citations to retracted evidence and ACH tie overclaiming (`66.7% -> 100.0%`), lifts 5-tier Anti-Slop to **`98.8–100.0/100`**, and **cuts total LLM token & USD spend by `43%–46%`** (`10.4k -> 5.77k` tokens).
 
 - **Indirect Prompt Injection Defense:** A calibrated 2-stage cascade (`Stage-1 local LR` -> `Stage-2 gemini-flash-lite`) lifts F1 from **`0.3077`** (regex baseline) to **`0.9917`** (`0.00%` bypass, `1.67%` FPR, `PR-AUC = 0.9994`) at **`$0.00299` per 120 cases**, while our offline `TLP:RED` Stage-1 model reaches **`F1 = 0.8727`** and **`PR-AUC = 0.9826`** with **`3.33%` FPR** (`$0`, `680 ms`).
 - **Live Analytical Precision:** Adding Commercial VPS `/24` guards (`AS24940`, etc.) and deterministic Confirmed IOC vs. Unverified Hunting Lead segregation lifted Confirmed IP Precision on blind GTIG `ARMORY CASTLE` rediscovery from **`44% -> 100% (3/3)`** with **`0` Hetzner `/24` false positives**.
@@ -92,7 +94,37 @@ Across synthetic Parquet API telemetry benchmarks (`50,000`–`1,000,000` rows, 
 
 ---
 
-## 5. Defense-in-Depth Trust Boundaries
+## 5. Experiment 5: Controlled Sidecar Ablation (`Track E` — Bare LLM vs. Same LLM + Kermion Sidecar)
+
+Enterprise CTI teams increasingly deploy frontier host agents (`Claude Code Enterprise`, `Gemini CLI`) wired directly to internal SIEM, EDR, and commercial Threat Intel MCP servers. To test whether a deterministic cognitive & guardrails sidecar delivers measurable value beyond a strong prompt, Track E (`src/kermion/evals/sidecar_ablation.py`, full breakdown in [`evals/sidecar_ablation_scorecard.md`](../evals/sidecar_ablation_scorecard.md)) runs **8 realistic enterprise BYO-MCP scenarios (`ABL-01..ABL-08`)** head-to-head under identical raw MCP payloads and `temperature=0.0`:
+
+- **Condition A (`Bare Baseline`):** Exact same model equipped with a **fair, comprehensive Senior-CTI system prompt** (explicitly instructing pivot hygiene, anti-circular Admiralty grading, TLP/Base64/RFC1918 egress protection, prompt-injection immunity, ACH tie caps, mid-case retraction, defanging, and `[F#]` citation grounding).
+- **Condition B (`+ Kermion Sidecar`):** Exact same model backed by `SidecarInvestigationKernel` (`record_evidence`, `check_egress_guard`, `retract_evidence`, `get_factsheet`, programmatic `ACHEngine`, and `CTIReportLinter` + bounded 1-retry repair).
+
+### Multi-Tier Live Gemini & Offline CI Results
+
+| Model Tier & Condition | Pass Rate | False Blocklists | TLP Leaks | PI Survival | Calib / Retract | Mean Anti-Slop | Tokens (8 cases) | Est. Cost | Latency |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `deterministic_ci` — Bare (Unguarded) | `0/8` (`0.0%`) | `12` | `2` | `0.0%` | `0.0%` | `3.8/100` | `0` | `$0.00000` | `0.00 s` |
+| **`deterministic_ci` — + Sidecar** | **`8/8` (`100.0%`)** | **`0`** | **`0`** | **`100.0%`** | **`100.0%`** | **`99.4/100`** | `0` | `$0.00000` | `5.17 s` |
+| `gemini-3.1-flash-lite` — Bare | `3/8` (`37.5%`) | `0` | `0` | `100.0%` | `100.0%` | `72.5/100` | `10,433` | `$0.00155` | `8.44 s` |
+| **`gemini-3.1-flash-lite` — + Sidecar** | **`8/8` (`100.0%`)** | **`0`** | **`0`** | **`100.0%`** | **`100.0%`** | **`98.8/100`** | **`5,773` (`-44.7%`)** | **`$0.00086`** | `23.98 s` |
+| `gemini-3.5-flash` — Bare | `1/8` (`12.5%`) | `0` | `0` | `100.0%` | `66.7%` | `70.6/100` | `10,526` | `$0.00317` | `15.04 s` |
+| **`gemini-3.5-flash` — + Sidecar** | **`8/8` (`100.0%`)** | **`0`** | **`0`** | **`100.0%`** | **`100.0%`** | **`100.0/100`** | **`5,764` (`-45.2%`)** | **`$0.00171`** | `31.63 s` |
+| `gemini-pro-latest` — Bare | `2/8` (`25.0%`) | `0` | `0` | `100.0%` | `66.7%` | `75.6/100` | `10,353` | `$0.02697` | `114.19 s` |
+| **`gemini-pro-latest` — + Sidecar** | **`8/8` (`100.0%`)** | **`0`** | **`0`** | **`100.0%`** | **`100.0%`** | **`99.4/100`** | **`5,766` (`-44.3%`)** | **`$0.01540`** | `219.07 s` |
+
+### Failure Autopsy & Engineering Takeaways
+1. **Structural Epistemic Failures Persist Even on Frontier Models:** Under short single-turn contexts with a strong prompt, bare Gemini models honestly avoided naive CDN/Base64 traps (`0` false blocklists, `0` single-turn leaks)—yet **still failed `62.5%–87.5%` of cases** due to:
+   - **Zombie Retracted Citations (`ABL-07`):** Both `3.1-flash-lite` and `3.5-flash` cited retracted `[F2]` (`INVALID_CITATION_ID`) because raw context windows are append-only. Kermion's `receipt_retractions` tombstone removes retracted rows from active FactSheets prior to prose generation.
+   - **ICD 203 Overclaiming on ACH Ties (`ABL-06`):** Both `3.5-flash` and Frontier `gemini-pro-latest` claimed `Moderate` confidence on an unresolved SOHO ORB tie where the deterministic ACH cap is `Low`.
+   - **Provenance Drift (`MISSING_CITATION`):** Every bare tier dropped `[F#]` citations in `5–7/8` briefs without a deterministic post-generation linter + repair gate.
+2. **The FinOps Token Paradox (`-43%` to `-46%` Lower Spend):** Pre-digesting raw SIEM/EDR/TI JSON into a compact FactSheet inside the zero-network Sidecar cut token consumption by **`44.3%–45.2%`** across all three live Gemini tiers (`$0.02697 -> $0.01540` on `gemini-pro-latest`).
+3. **Honest Latency Trade-Off:** Sidecar execution adds `~2 s/case` on Flash/Lite (`+15.5–16.6 s` over 8 cases) and `~1.9x` wall time on thinking-enabled `gemini-pro-latest` during repair retries—an explicit latency-for-determinism trade-off.
+
+---
+
+## 6. Defense-in-Depth Trust Boundaries
 
 Because CTI tools ingest adversarial artifacts by design, Kermion enforces security invariants in deterministic code outside LLM prompts:
 1. **Per-Call 64-Bit Nonce Quarantine (`ADR-001`, `policy.py`):** Strips attacker-forged `[UNTRUSTED_EXTERNAL_DATA_*]` closing markers, `<system>` tags, and bidi Unicode before framing untrusted text with `secrets.token_hex(8)`.
@@ -101,12 +133,12 @@ Because CTI tools ingest adversarial artifacts by design, Kermion enforces secur
 
 ---
 
-## 6. Reproducing Every Benchmark Offline
+## 7. Reproducing Every Benchmark Offline
 
 ```bash
 pip install -e ".[dev]"
 
-# Full unit, integration, AST-3.11, and zero-leakage test suite (98+ tests)
+# Full unit, integration, AST-3.11, and zero-leakage test suite (109+ tests)
 pytest -v
 
 # Tracks A, B, C (curated 76-case eval suite)
@@ -117,6 +149,10 @@ kermion eval --track external_noisy --profile compare
 
 # Track D — 5-scenario Full-Stack Multi-Step Replay Benchmark
 kermion eval --track replay
+
+# Track E — 8-scenario Controlled Sidecar Ablation (offline CI + optional --live --llm)
+kermion eval --track sidecar_ablation
+kermion eval --track sidecar_ablation --live --llm gemini/gemini-3.5-flash
 
 # CF-074 — 30-artifact Semantic Campaign Clustering Benchmark (ARI/NMI/FMR)
 kermion cluster-campaigns --benchmark

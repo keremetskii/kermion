@@ -2,6 +2,19 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.3.1] - 2026-12-23
+
+**Track E Empirical Sidecar Ablation & Hardening Release.** Quantitatively proves the value—and documents the exact latency trade-offs—of Kermion's Bring-Your-Own-MCP Sidecar Kernel against a fair Bare LLM + Strong Senior-CTI Prompt baseline across 8 realistic enterprise scenarios and 3 live Google Gemini tiers.
+
+### Added
+- **Track E Controlled Sidecar Ablation Harness (`src/kermion/evals/sidecar_ablation.py`, `tests/test_sidecar_ablation.py`, CLI `kermion eval --track sidecar_ablation` + CI gate):** Head-to-head evaluation across `ABL-01..ABL-08` (CDN/Sinkhole/sslip trap, Vultr pDNS & SNI masquerading, circular C3 echo-chamber, SIEM banner indirect prompt injection, Bell-LaPadula Base64+RFC1918 egress trap, unresolved SOHO ORB ACH tie, mid-case belief revision retraction, and ICD 203 anti-slop/version-string trap) supporting both offline deterministic CI regression (`0/8 -> 8/8`) and live LLM benchmarking (`--live --llm <model>`).
+- **Published Multi-Tier Empirical Scorecard (`evals/sidecar_ablation_scorecard.md`, `docs/RESEARCH_REPORT.md`, `README.md`):** Real API measurements across `gemini-3.1-flash-lite` (`37.5% -> 100.0%`), `gemini-3.5-flash` (`12.5% -> 100.0%`), and Frontier `gemini-pro-latest` (`25.0% -> 100.0%`), documenting elimination of zombie retracted citations (`ABL-07`) and ACH tie overclaiming (`ABL-06`), **`-44.3%` to `-45.2%` token reduction** (`-42.9%` to `-46.1%` USD savings), and explicit latency overhead.
+- **Gemini 3.1 / 3.5 FinOps Pricing Entries (`src/kermion/llm.py`):** Added token cost table entries for `gemini/gemini-3.1-flash-lite`, `gemini/gemini-3.5-flash-lite`, and `gemini/gemini-3.5-flash`.
+
+### Fixed
+- **`CTIReportLinter` Empty-Draft Bypass (`src/kermion/reporting/linter.py`):** Rejected empty/whitespace-only drafts with `HARD_FAIL` (`EMPTY_DRAFT`, score `0`) instead of passing `0` sentences at score `100`, guaranteeing deterministic extractive fallback whenever an LLM fails to return content.
+- **External Attacker Seed TLP Scoping (`src/kermion/sidecar.py`):** Scoped automatic `tlp_sensitive_values` registration in `open_investigation` to `AMBER+STRICT`/`RED` cases or internal RFC1918 assets so standard `TLP:AMBER` investigations can enrich external public attacker IPs on `TLP:GREEN` commercial TI MCPs while keeping internal victim telemetry strictly fenced.
+
 ## [0.3.0] - 2026-12-23
 
 **Bring-Your-Own-MCP Sidecar Kernel & Non-Monotonic Belief Revision Release.** Transforms Kermion into a zero-network, commercial-MCP-ready cognitive investigation & guardrails sidecar for enterprise analysts using Claude Code Enterprise, Gemini CLI, or Cursor alongside Splunk/BigQuery/Sentinel SIEM, EDR, and GTIG/VT Enterprise MCP servers.

@@ -1,6 +1,6 @@
 {
   "project": "Kermion (ARTEX for CTI)",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "updated_at": "2026-12-23",
   "epics": [
     {
@@ -824,6 +824,26 @@
       "priority": "P1",
       "data_mode": "Local/Docker",
       "module": "src/kermion/egress.py + go/egress-proxy/"
+    },
+    {
+      "id": "CF-077",
+      "epic": "E04",
+      "title": "Bring-Your-Own-MCP Sidecar Kernel (--sidecar-only, open_investigation, record_evidence, multi-encoding Bell-LaPadula check_egress_guard, non-monotonic retract_evidence tombstones, get_factsheet)",
+      "phase": "v0.3",
+      "status": "done",
+      "priority": "P0",
+      "data_mode": "Local/Internal",
+      "module": "src/kermion/sidecar.py + src/kermion/mcp_server.py"
+    },
+    {
+      "id": "CF-078",
+      "epic": "E12",
+      "title": "Track E Controlled Sidecar Ablation Benchmark (8-scenario Bare LLM vs Kermion Sidecar harness across offline CI & live Gemini Lite/Flash/Pro tiers)",
+      "phase": "v0.3",
+      "status": "done",
+      "priority": "P0",
+      "data_mode": "Local/BYOK",
+      "module": "src/kermion/evals/sidecar_ablation.py + evals/sidecar_ablation_scorecard.md"
     }
   ]
 }

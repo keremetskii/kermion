@@ -65,7 +65,7 @@ from .storage import DualGraphStore
 from .vti.poc_vetter import FakePoCScanner
 
 
-SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.3.0"}
+SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.3.1"}
 
 
 def _detect_seed_type(value: str) -> EntityType:
