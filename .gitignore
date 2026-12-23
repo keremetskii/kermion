@@ -1,0 +1,37 @@
+# Secrets & environment variables (NEVER commit API keys!)
+.env
+.env.*
+!.env.example
+
+# Python bytecode & packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Test & linter caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local runtime databases, exports, lockfiles & scratch artifacts
+kermion_data/
+kermion_exports/
+*.db
+*.db-journal
+*.db-wal
+*.sqlite
+*.sqlite3
+.kermion/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

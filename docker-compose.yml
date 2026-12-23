@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: kermion-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kermion
+      POSTGRES_USER: kermion
+      POSTGRES_PASSWORD: ${KERMION_DB_PASSWORD:-kermion_dev_change_me}
+    ports:
+      # Bind strictly to loopback by default (lesson from public ARTEX exposures)
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - kermion_pgdata:/var/lib/postgresql/data
+      - ./sql/schema_postgres.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kermion -d kermion"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  kermion_pgdata:

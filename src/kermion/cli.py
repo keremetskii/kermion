@@ -1,0 +1,568 @@
+"""Kermion CLI — Command-line interface for Phase 0 CTI investigations."""
+
+from __future__ import annotations
+
+import ipaddress
+from pathlib import Path
+import re
+
+import click
+
+from .ach import ACHEngine, ACHEvidenceItem, ACHHypothesis
+from .aliases import AliasResolver
+from .connectors.keyless_osint import build_default_keyless_connectors
+from .connectors.local_ingest import LocalTextIngestConnector
+from .connectors.tier1_osint import build_all_configured_connectors
+from .detections.validator import validate_sigma_rule, validate_yara_rule
+from .engine import KermionEngine
+from .env import load_dotenv_if_present, summarize_configured_keys
+from .evals import EvalSuiteRunner
+from .evals.runner import render_comparison_markdown
+from .llm import LLMRouter, LLMRouterConfig
+from .llm_planner import AutonomousLLMPlanner
+from .policy import SecurityPolicyEngine
+from .exporters import (
+    export_attack_navigator_layer,
+    export_detection_scaffolds,
+    export_markdown_dossier,
+    export_stix21_bundle,
+)
+from .frameworks import (
+    BUILTIN_FRAMEWORKS,
+    FrameworkAnalyzer,
+    extract_custom_framework_from_example,
+)
+from .hygiene import PivotHygieneEngine
+from .mcp_registry import load_mcp_registry
+from .mcp_server import KermionMCPServer
+from .models import ACHRating, EntityType, PAPMode, TLPLevel
+from .org_context import OrgContextProfile, correlate_investigation_to_org, evaluate_ssvc
+from .packs.counter_ai import build_counter_ai_pack
+from .playbooks import BUILTIN_PLAYBOOKS, PlaybookRunner, PlaybookSpec
+from .reporting import (
+    BUILTIN_STYLE_PROFILES,
+    MicroSlotReportGenerator,
+    StyleProfile,
+    compile_factsheet_from_store,
+    extract_style_profile_from_files,
+    get_builtin_profile,
+)
+from .storage import DualGraphStore
+from .vti.poc_vetter import FakePoCScanner
+from .web.app import create_app
+
+
+DEFAULT_DB = Path("kermion_data") / "kermion.db"
+
+
+def detect_seed_type(value: str) -> EntityType:
+    val = value.strip()
+    if re.fullmatch(r"CVE-\d{4}-\d{4,7}", val, re.I):
+        return EntityType.CVE
+    if re.fullmatch(r"[a-fA-F0-9]{64}", val):
+        return EntityType.SHA256
+    if re.fullmatch(r"AS\d+", val, re.I):
+        return EntityType.ASN
+    try:
+        ipaddress.ip_address(val)
+        return EntityType.IP
+    except ValueError:
+        return EntityType.DOMAIN
+
+
+@click.group()
+def main() -> None:
+    """Kermion — Order out of Chaos: Autonomous, Evidence-Backed, Dual-Graph CTI & AI Defense Framework."""
+    load_dotenv_if_present()
+
+
+@main.command("env-check")
+def env_check() -> None:
+    """Display configured API keys (masked safely) and active passive OSINT connectors."""
+    loaded = load_dotenv_if_present()
+    click.echo(f".env file: {loaded if loaded else 'not found (using shell env only)'}")
+    summary = summarize_configured_keys()
+    for group, rows in summary.items():
+        click.echo(f"\n[{group}]")
+        for r in rows:
+            mark = "SET    " if r["configured"] else "missing"
+            click.echo(f"  [{mark}] {r['var']:<26} — {r['description']}")
+    conns = build_all_configured_connectors()
+    click.echo(f"\nActive Connectors ({len(conns)}): {', '.join(c.name for c in conns)}")
+
+
+@main.command()
+@click.argument("indicator")
+@click.option("--cohosted", default=0, type=int, help="Optional co-hosted domain density count.")
+def hygiene(indicator: str, cohosted: int) -> None:
+    """Check an IP, domain, or ASN against the deterministic Pivot Hygiene Engine."""
+    etype = detect_seed_type(indicator)
+    engine = PivotHygieneEngine()
+    verdict = engine.evaluate(etype, indicator, context={"cohosted_domain_count": cohosted})
+    click.echo(f"Entity:   {etype.value}:{indicator}")
+    click.echo(f"Action:   {verdict.action.value.upper()}")
+    click.echo(f"Score:    {verdict.pivot_quality_score}/100")
+    click.echo(f"Category: {verdict.category}")
+    click.echo(f"Reason:   {verdict.reason}")
+    if verdict.reroute_suggestions:
+        click.echo(f"Reroute:  {', '.join(verdict.reroute_suggestions)}")
+
+
+@main.command()
+@click.argument("seed")
+@click.option("--title", default=None, help="Investigation title.")
+@click.option("--objective", default="Map adversary infrastructure and gather corroborated evidence.", help="PIR/Goal.")
+@click.option("--tlp", type=click.Choice([t.value for t in TLPLevel]), default="CLEAR")
+@click.option("--max-hops", default=2, type=int)
+@click.option("--max-intents", default=15, type=int)
+@click.option("--llm", "llm_model", default=None, help="Optional live LLM model (e.g. gemini/gemini-2.5-flash, openrouter/anthropic/claude-3.5-sonnet, ollama/qwen2.5:14b).")
+@click.option("--report-file", type=click.Path(exists=True), default=None, help="Optional local threat report/config file to ingest before live pivoting.")
+@click.option("--style", default="campaign_attribution", help="Report archetype for anti-slop Markdown report.")
+@click.option("--ml-guard/--regex-guard", default=True, help="Use Cascaded ML Prompt-Injection Classifier (default: enabled).")
+@click.option("--db", default=str(DEFAULT_DB), help="SQLite DB path.")
+@click.option("--out-dir", default="kermion_exports", help="Directory for exported dossier/STIX/rules.")
+def investigate(
+    seed: str,
+    title: str | None,
+    objective: str,
+    tlp: str,
+    max_hops: int,
+    max_intents: int,
+    llm_model: str | None,
+    report_file: str | None,
+    style: str,
+    ml_guard: bool,
+    db: str,
+    out_dir: str,
+) -> None:
+    """Run a passive autonomous Dual-Graph CTI investigation (auto-enables all configured API connectors & optional live LLM)."""
+    store = DualGraphStore(db)
+    try:
+        router: LLMRouter | None = None
+        planner: AutonomousLLMPlanner | None = None
+        if llm_model:
+            cfg = LLMRouterConfig.from_env()
+            cfg.planner_model = llm_model
+            cfg.ach_model = llm_model
+            cfg.fast_model = llm_model
+            router = LLMRouter(config=cfg)
+            planner = AutonomousLLMPlanner(router=router)
+
+        policy = SecurityPolicyEngine(use_ml_cascade=ml_guard, stage2_router=router)
+        connectors = build_all_configured_connectors()
+        engine = KermionEngine(store=store, connectors=connectors, policy=policy, llm_planner=planner)
+        seed_type = detect_seed_type(seed)
+        inv = engine.start_investigation(
+            title=title or f"Investigation {seed}",
+            objective=objective,
+            seed_type=seed_type,
+            seed_value=seed,
+            tlp_level=TLPLevel(tlp),
+            pap_mode=PAPMode.PASSIVE_ONLY,
+            max_hops=max_hops,
+            max_intents=max_intents,
+        )
+        if report_file:
+            raw_txt = Path(report_file).read_text(encoding="utf-8", errors="ignore")
+            ing_cnt = engine.ingest_local_text(inv.id, raw_txt, source_label=Path(report_file).name)
+            click.echo(f"Ingested {ing_cnt} observables from local file '{Path(report_file).name}'.")
+
+        summary = engine.run_autonomous_loop(inv.id)
+        out_path = Path(out_dir) / inv.id[:8]
+        out_path.mkdir(parents=True, exist_ok=True)
+        (out_path / "dossier.md").write_text(
+            export_markdown_dossier(store, inv.id, overlaps=summary.silent_overlaps), encoding="utf-8"
+        )
+        (out_path / "bundle_stix21.json").write_text(export_stix21_bundle(store, inv.id), encoding="utf-8")
+        (out_path / "attack_navigator.json").write_text(export_attack_navigator_layer(store, inv.id), encoding="utf-8")
+        for fname, content in export_detection_scaffolds(store, inv.id).items():
+            (out_path / fname).write_text(content, encoding="utf-8")
+
+        if router is not None:
+            fs = compile_factsheet_from_store(store, inv.id)
+            profile = StyleProfile.load_file(style) if Path(style).exists() else get_builtin_profile(style)
+            rep = MicroSlotReportGenerator().generate(fs, profile, llm_fn=router.make_report_callback(TLPLevel(tlp)))
+            (out_path / f"report_{profile.profile_id}.md").write_text(rep.markdown, encoding="utf-8")
+            ach_eval = planner.generate_devils_advocate_ach(store, inv.id) if planner else None
+            if ach_eval:
+                ach_lines = ["# Devil's Advocate ACH Matrix", ""]
+                for hyp, pen in ach_eval.ranked_hypotheses:
+                    ach_lines.append(f"- **{hyp.code}** (`penalty={pen:.3f}`): {hyp.statement}")
+                (out_path / "ach_analysis.md").write_text("\n".join(ach_lines) + "\n", encoding="utf-8")
+
+        click.echo(f"Completed investigation {inv.id} [{summary.investigation.status}] using {len(connectors)} connectors")
+        click.echo(
+            f"Entities={summary.entities_count} | Rels={summary.relationships_count} | "
+            f"Receipts={summary.receipts_count} | HygieneBlocks={summary.hygiene_interventions} | "
+            f"PolicyBlocks={summary.policy_blocks} | Overlaps={len(summary.silent_overlaps)}"
+        )
+        if router is not None:
+            click.echo(
+                f"LLM FinOps ({llm_model}): calls={router.budget.calls_made}, "
+                f"tokens={router.budget.total_tokens_used}, cost=${router.budget.estimated_cost_usd:.4f}, "
+                f"latency={router.budget.total_latency_ms:.0f}ms"
+            )
+        click.echo(f"Exports written to: {out_path.resolve()}")
+    finally:
+        store.close()
+
+
+@main.command()
+@click.argument("report_file", type=click.Path(exists=True))
+@click.option("--title", default="Local Threat Report Triage")
+@click.option("--tlp", type=click.Choice([t.value for t in TLPLevel]), default="AMBER")
+@click.option("--db", default=str(DEFAULT_DB))
+@click.option("--out-dir", default="kermion_exports")
+def ingest(report_file: str, title: str, tlp: str, db: str, out_dir: str) -> None:
+    """Ingest a local report/stealer-config file safely offline (supports TLP:RED)."""
+    raw_text = Path(report_file).read_text(encoding="utf-8")
+    store = DualGraphStore(db)
+    try:
+        engine = KermionEngine(store=store)
+        inv = engine.start_investigation(
+            title=title,
+            objective=f"Offline quarantined ingestion of {Path(report_file).name}",
+            seed_type=EntityType.CAMPAIGN,
+            seed_value=title,
+            tlp_level=TLPLevel(tlp),
+            pap_mode=PAPMode.PASSIVE_ONLY,
+        )
+        count = engine.ingest_local_text(inv.id, raw_text, source_label=Path(report_file).name)
+        overlaps = store.find_silent_overlaps(inv.id)
+        out_path = Path(out_dir) / inv.id[:8]
+        out_path.mkdir(parents=True, exist_ok=True)
+        (out_path / "dossier.md").write_text(
+            export_markdown_dossier(store, inv.id, overlaps=overlaps), encoding="utf-8"
+        )
+        (out_path / "bundle_stix21.json").write_text(export_stix21_bundle(store, inv.id), encoding="utf-8")
+        (out_path / "attack_navigator.json").write_text(export_attack_navigator_layer(store, inv.id), encoding="utf-8")
+        for fname, content in export_detection_scaffolds(store, inv.id).items():
+            (out_path / fname).write_text(content, encoding="utf-8")
+        click.echo(f"Ingested {count} observables into {inv.id} (TLP:{tlp}). Overlaps={len(overlaps)}")
+        click.echo(f"Exports written to: {out_path.resolve()}")
+    finally:
+        store.close()
+
+
+@main.command("ach-demo")
+def ach_demo() -> None:
+    """Run an offline demonstration of ACH diagnosticity + Linchpin sensitivity flip-test."""
+    hyps = [
+        ACHHypothesis("H1", "Targeted Financial Phishing / Stealer Syndicate (Crimeware)"),
+        ACHHypothesis("H2", "State-Sponsored Espionage Intrusion Set (APT)", is_devils_advocate=True),
+        ACHHypothesis("H3", "Shared Bulletproof Hosting Coincidence (Unrelated)", is_devils_advocate=True),
+    ]
+    ev = [
+        ACHEvidenceItem(
+            "E1",
+            "Uses Let's Encrypt TLS certificate (generic)",
+            "A2",
+            {"H1": ACHRating.C, "H2": ACHRating.C, "H3": ACHRating.C},
+        ),
+        ACHEvidenceItem(
+            "E2",
+            "Extracted stealer config exfiltrates directly to commercial Telegram Bot API + banking cookie filter",
+            "B2",
+            {"H1": ACHRating.CC, "H2": ACHRating.II, "H3": ACHRating.I},
+        ),
+        ACHEvidenceItem(
+            "E3",
+            "No lateral movement or custom implant observed ('dog that didn't bark' for APT)",
+            "B2",
+            {"H1": ACHRating.C, "H2": ACHRating.ABSENT_I, "H3": ACHRating.N},
+        ),
+        ACHEvidenceItem(
+            "E4",
+            "Same rare Telegram Bot Token reused across 3 prior banking phishing kits",
+            "A1",
+            {"H1": ACHRating.CC, "H2": ACHRating.I, "H3": ACHRating.II},
+        ),
+    ]
+    res = ACHEngine().evaluate(hyps, ev)
+    click.echo("=== ACH Evaluation ===")
+    for hyp, score in res.ranked_hypotheses:
+        click.echo(f"  {hyp.code} [penalty={score:.3f}]: {hyp.statement}")
+    click.echo(f"Low-diagnosticity noise ignored: {res.low_diagnosticity_noise}")
+    click.echo(f"Linchpins found: {len(res.linchpins)}")
+    for lp in res.linchpins:
+        click.echo(f"  * {lp.explanation}")
+
+
+@main.command("audit-verify")
+@click.option("--db", default=str(DEFAULT_DB))
+def audit_verify(db: str) -> None:
+    """Verify the SHA-256 cryptographic integrity of the append-only audit ledger."""
+    store = DualGraphStore(db)
+    try:
+        ok, count, msg = store.verify_audit_chain()
+        click.echo(f"{'PASS' if ok else 'FAIL'}: {msg}")
+        if not ok:
+            raise SystemExit(1)
+    finally:
+        store.close()
+
+
+@main.command("mcp-validate")
+@click.argument("config_file", type=click.Path(exists=True))
+def mcp_validate(config_file: str) -> None:
+    """Validate an MCP server registry file (secrets lint, TLP caps, Admiralty & ACLs)."""
+    servers = load_mcp_registry(config_file)
+    click.echo(f"Valid MCP registry ({len(servers)} server(s)):")
+    for sid, srv in servers.items():
+        click.echo(
+            f"  - {sid}: transport={srv.transport}, zone={srv.network_zone}, "
+            f"tlp_max={srv.tlp_max.value}, admiralty={srv.admiralty_reliability}, "
+            f"passive_only={srv.passive_only}, pin_mode={srv.schema_pin_mode}"
+        )
+
+
+@main.command("extract-style")
+@click.argument("example_files", nargs=-1, required=True, type=click.Path(exists=True))
+@click.option("--profile-id", required=True)
+@click.option("--name", required=True)
+@click.option("--out", required=True, help="Output path for extracted StyleProfile JSON.")
+def extract_style(example_files: tuple[str, ...], profile_id: str, name: str, out: str) -> None:
+    """Learn a custom reusable StyleProfile from 1..N of your own example reports (.md/.txt/.docx)."""
+    profile = extract_style_profile_from_files(list(example_files), profile_id=profile_id, name=name)
+    saved = profile.save_json(out)
+    click.echo(f"Extracted StyleProfile '{profile.profile_id}' ({len(profile.sections)} sections) -> {saved}")
+
+
+@main.command("extract-framework")
+@click.argument("example_file", type=click.Path(exists=True))
+@click.option("--framework-id", required=True)
+@click.option("--name", required=True)
+@click.option("--out", required=True, help="Output path for extracted AnalysisFrameworkSpec JSON.")
+def extract_framework(example_file: str, framework_id: str, name: str, out: str) -> None:
+    """Scaffold a custom organizational analysis framework from a filled example analysis (.md/.txt)."""
+    text = Path(example_file).read_text(encoding="utf-8")
+    spec = extract_custom_framework_from_example(text, framework_id=framework_id, name=name)
+    saved = spec.save_json(out)
+    click.echo(f"Extracted Custom Framework '{spec.framework_id}' ({len(spec.dimensions)} dimensions) -> {saved}")
+
+
+@main.command("report")
+@click.argument("investigation_id")
+@click.option("--style", default="campaign_attribution", help="Built-in profile ID or path to custom StyleProfile JSON.")
+@click.option("--db", default=str(DEFAULT_DB))
+@click.option("--out", default=None, help="Optional output .md file path.")
+def generate_report(investigation_id: str, style: str, db: str, out: str | None) -> None:
+    """Compile a zero-slop report from a stored investigation using a built-in or custom StyleProfile."""
+    store = DualGraphStore(db)
+    try:
+        profile = StyleProfile.load_file(style) if Path(style).exists() else get_builtin_profile(style)
+        fs = compile_factsheet_from_store(store, investigation_id)
+        rep = MicroSlotReportGenerator().generate(fs, profile)
+        if out:
+            Path(out).write_text(rep.markdown, encoding="utf-8")
+            click.echo(f"Wrote report ({profile.profile_id}, score={rep.overall_quality_score}/100) -> {out}")
+        else:
+            click.echo(rep.markdown)
+    finally:
+        store.close()
+
+
+@main.command("list-modules")
+def list_modules() -> None:
+    """List built-in reporting styles, analytical frameworks, and automated playbooks."""
+    click.echo("Built-in Report Styles:")
+    for pid, prof in BUILTIN_STYLE_PROFILES.items():
+        click.echo(f"  - {pid:<24} [{prof.mitre_goal}] {prof.name}")
+    click.echo("\nBuilt-in Analytical Frameworks:")
+    for fid, fw in BUILTIN_FRAMEWORKS.items():
+        click.echo(f"  - {fid:<24} {fw.name}")
+    click.echo("\nBuilt-in Automated Playbooks:")
+    for pbid, pb in BUILTIN_PLAYBOOKS.items():
+        click.echo(f"  - {pbid:<24} {pb.name}")
+
+
+@main.command("playbook-run")
+@click.argument("playbook_ref")
+@click.argument("seed")
+@click.option("--report-file", type=click.Path(exists=True), default=None, help="Optional local text/report input.")
+@click.option("--style-file", type=click.Path(exists=True), default=None, help="Optional custom StyleProfile JSON.")
+@click.option("--framework-file", type=click.Path(exists=True), default=None, help="Optional custom org framework JSON.")
+@click.option("--tlp", type=click.Choice([t.value for t in TLPLevel]), default=None)
+@click.option("--db", default=str(DEFAULT_DB))
+@click.option("--out-dir", default="kermion_exports")
+def playbook_run(
+    playbook_ref: str,
+    seed: str,
+    report_file: str | None,
+    style_file: str | None,
+    framework_file: str | None,
+    tlp: str | None,
+    db: str,
+    out_dir: str,
+) -> None:
+    """Run an automated CTI investigation playbook end-to-end."""
+    pb = PlaybookSpec.load_file(playbook_ref) if Path(playbook_ref).exists() else BUILTIN_PLAYBOOKS[playbook_ref]
+    store = DualGraphStore(db)
+    try:
+        engine = KermionEngine(store=store, connectors=build_default_keyless_connectors())
+        analyzer = FrameworkAnalyzer()
+        if framework_file:
+            custom_fw = analyzer.load_and_register(framework_file)
+            if custom_fw.framework_id not in pb.frameworks:
+                pb.frameworks.append(custom_fw.framework_id)
+        custom_style = StyleProfile.load_file(style_file) if style_file else None
+        local_txt = Path(report_file).read_text(encoding="utf-8") if report_file else None
+
+        res = PlaybookRunner(engine=engine, framework_analyzer=analyzer).run(
+            playbook=pb,
+            seed_type=detect_seed_type(seed),
+            seed_value=seed,
+            tlp_override=TLPLevel(tlp) if tlp else None,
+            local_text_input=local_txt,
+            custom_style_profile=custom_style,
+            out_dir=out_dir,
+        )
+        click.echo(
+            f"Playbook '{res.playbook_id}' finished [{res.summary.investigation.status}] | "
+            f"Report quality={res.report.overall_quality_score}/100 | "
+            f"Frameworks evaluated={len(res.framework_results)} | Out={out_dir}/{res.summary.investigation.id[:8]}"
+        )
+    finally:
+        store.close()
+
+
+@main.command()
+@click.option("--host", default="127.0.0.1", help="Bind address (default strictly loopback 127.0.0.1).")
+@click.option("--port", default=8787, type=int)
+@click.option("--db", default=str(DEFAULT_DB))
+@click.option("--live-connectors", is_flag=True, default=False, help="Enable live keyless OSINT API connectors.")
+def serve(host: str, port: int, db: str, live_connectors: bool) -> None:
+    """Launch the ARTEX-style local Dual-Graph Web Console (prints one-time Setup Token)."""
+    app = create_app(db_path=db, enable_live_connectors=live_connectors)
+    click.echo(f"Kermion Web Console starting at http://{host}:{port}")
+    click.echo(f"Setup token (X-Kermion-Token): {app.config['KERMION_TOKEN']}")
+    app.run(host=host, port=port, debug=False)
+
+
+@main.command("mcp-serve")
+@click.option("--db", default=str(DEFAULT_DB))
+@click.option("--tlp-max", type=click.Choice([t.value for t in TLPLevel]), default="GREEN")
+def mcp_serve(db: str, tlp_max: str) -> None:
+    """Run Kermion as a built-in stdio MCP Server for Claude Desktop / Cursor / SOC Copilots."""
+    store = DualGraphStore(db)
+    try:
+        KermionMCPServer(store=store, tlp_max=TLPLevel(tlp_max)).serve_stdio()
+    finally:
+        store.close()
+
+
+@main.command("poc-scan")
+@click.argument("target_path", type=click.Path(exists=True))
+def poc_scan(target_path: str) -> None:
+    """Audit a downloaded CVE PoC file or repository for trojanized malware before running it."""
+    p = Path(target_path)
+    scanner = FakePoCScanner()
+    res = scanner.scan_directory(p) if p.is_dir() else scanner.scan_text(p.read_text(encoding="utf-8", errors="ignore"), p.name)
+    click.echo(f"Verdict: {res.verdict} (risk_score={res.risk_score}/100, files={res.files_scanned})")
+    for f in res.findings:
+        click.echo(f"  [{f.severity}] {f.file_path}:{f.line_number or '-'} ({f.rule_id}) — {f.summary}")
+
+
+@main.command("alias")
+@click.argument("name")
+def alias_lookup(name: str) -> None:
+    """Resolve threat actor or malware aliases across MITRE/Microsoft/CrowdStrike/Mandiant."""
+    cluster = AliasResolver().resolve(name)
+    if not cluster:
+        click.echo(f"No canonical match for '{name}'.")
+        return
+    click.echo(f"Canonical: {cluster.canonical_name} ({cluster.entity_kind}, MITRE={cluster.mitre_id or '—'})")
+    click.echo(f"Motivation: {cluster.motivation}")
+    click.echo(f"Aliases: {', '.join(cluster.aliases)}")
+
+
+@main.command("ssvc")
+@click.argument("cve")
+@click.option("--kev", is_flag=True, default=False)
+@click.option("--epss", default=0.0, type=float)
+@click.option("--poc", is_flag=True, default=False)
+@click.option("--automatable", is_flag=True, default=False)
+@click.option("--impact", type=click.Choice(["partial", "total"]), default="partial")
+@click.option("--mission", type=click.Choice(["minimal", "support", "essential"]), default="support")
+def ssvc_cmd(cve: str, kev: bool, epss: float, poc: bool, automatable: bool, impact: str, mission: str) -> None:
+    """Evaluate CISA/CERT-CC SSVC prioritization action (Track / Track* / Attend / Act)."""
+    dec = evaluate_ssvc(cve, in_cisa_kev=kev, epss_score=epss, has_public_poc=poc, automatable=automatable, technical_impact=impact, mission_prevalence=mission)
+    click.echo(f"{dec.cve} -> SSVC Action: {dec.action}")
+    click.echo(dec.rationale)
+
+
+@main.command("validate-sigma")
+@click.argument("sigma_file", type=click.Path(exists=True))
+def validate_sigma_cmd(sigma_file: str) -> None:
+    """Validate a Sigma rule and transpile to Splunk SPL, Sentinel KQL & Elastic ES|QL."""
+    res = validate_sigma_rule(Path(sigma_file).read_text(encoding="utf-8"))
+    click.echo(f"Valid: {res.valid} ({res.compiler_used})")
+    for err in res.errors:
+        click.echo(f"  ERROR: {err}")
+    for name, q in res.transpiled_queries.items():
+        click.echo(f"\n--- {name} ---\n{q}")
+
+
+@main.command("list-packs")
+def list_packs() -> None:
+    """List installed Defensive Domain Packs (Blue Team Expansion)."""
+    pack = build_counter_ai_pack()
+    click.echo(f"- {pack.pack_id} [{pack.discipline}] v{pack.version}: {pack.name} ({len(pack.sigma_rules)} Sigma rules)")
+
+
+@main.command("eval")
+@click.option(
+    "--track",
+    type=click.Choice(["all", "prompt_injection", "ioc_extraction", "pivot_hygiene"]),
+    default="all",
+    help="Evaluation track to execute.",
+)
+@click.option(
+    "--profile",
+    type=click.Choice(["baseline_regex", "ml_cascade", "compare"]),
+    default="ml_cascade",
+    help="Detector profile to evaluate (or side-by-side compare).",
+)
+@click.option("--format", "fmt", type=click.Choice(["markdown", "json"]), default="markdown")
+@click.option("--out", default=None, help="Optional output file path for scorecard.")
+def eval_cmd(track: str, profile: str, fmt: str, out: str | None) -> None:
+    """Run quantitative evaluation harness (adversarial prompt injection, IOC extraction, pivot hygiene)."""
+    tracks = None if track == "all" else [track]
+
+    def _run_baseline():
+        pol = SecurityPolicyEngine(use_ml_cascade=False)
+        ing = LocalTextIngestConnector(policy=pol, context_aware=False)
+        return EvalSuiteRunner(policy=pol, ingestor=ing, detector_profile="baseline_v0_regex").run_all(tracks=tracks)
+
+    def _run_ml():
+        pol = SecurityPolicyEngine(use_ml_cascade=True)
+        ing = LocalTextIngestConnector(policy=pol, context_aware=True)
+        return EvalSuiteRunner(policy=pol, ingestor=ing, detector_profile="v1_ml_cascade").run_all(tracks=tracks)
+
+    if profile == "compare":
+        b_rep = _run_baseline()
+        u_rep = _run_ml()
+        if fmt == "json":
+            import json as _json
+
+            rendered = _json.dumps({"baseline": b_rep.to_dict(), "upgraded": u_rep.to_dict()}, indent=2, ensure_ascii=False)
+        else:
+            rendered = render_comparison_markdown(b_rep, u_rep) + "\n---\n\n" + u_rep.to_markdown()
+    elif profile == "baseline_regex":
+        rep = _run_baseline()
+        rendered = rep.to_json() if fmt == "json" else rep.to_markdown()
+    else:
+        rep = _run_ml()
+        rendered = rep.to_json() if fmt == "json" else rep.to_markdown()
+
+    if out:
+        out_path = Path(out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered, encoding="utf-8")
+        click.echo(f"Wrote evaluation scorecard ({profile}) -> {out_path.resolve()}")
+    else:
+        click.echo(rendered)
+
+
+if __name__ == "__main__":
+    main()

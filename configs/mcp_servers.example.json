@@ -1,0 +1,87 @@
+{
+  "schema_version": "1.0",
+  "lockfile": ".kermion/mcp.lock.json",
+  "defaults": {
+    "kermion": {
+      "tlp_max": "CLEAR",
+      "admiralty_reliability": "F",
+      "passive_only": true,
+      "requires_hitl": false,
+      "rate_limit_rps": 2.0,
+      "timeout_seconds": 30,
+      "quarantine_outputs": true,
+      "schema_pin_mode": "strict"
+    }
+  },
+  "mcpServers": {
+    "internal-vendor-ti": {
+      "type": "http",
+      "url": "https://mcp.threat-intel.corp.internal/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:INTERNAL_TI_MCP_TOKEN}"
+      },
+      "tls": {
+        "ca_bundle": "/etc/ssl/certs/corp-root-ca.pem",
+        "min_tls_version": "1.3"
+      },
+      "kermion": {
+        "network_zone": "internal",
+        "tlp_max": "RED",
+        "admiralty_reliability": "A",
+        "root_origin_namespace": "internal_vendor_ti",
+        "passive_only": true,
+        "rate_limit_rps": 10.0,
+        "tool_allowlist": [
+          "search_observables",
+          "get_actor_dossier",
+          "pivot_darkweb_posts",
+          "get_stealer_configs"
+        ],
+        "tool_denylist": [
+          "delete_*",
+          "publish_*"
+        ],
+        "tools": {
+          "search_observables": {
+            "is_active": false,
+            "entity_mapping": {
+              "accepts": ["ip", "domain", "sha256", "telegram_bot", "cve"]
+            }
+          }
+        }
+      }
+    },
+    "internal-siem-stdio": {
+      "command": "uvx",
+      "args": ["--from", "corp-siem-mcp==1.4.2", "corp-siem-mcp"],
+      "env": {
+        "SIEM_URL": "${SIEM_URL}",
+        "SIEM_TOKEN": "${SIEM_TOKEN}"
+      },
+      "kermion": {
+        "network_zone": "internal",
+        "tlp_max": "AMBER+STRICT",
+        "admiralty_reliability": "A",
+        "passive_only": true,
+        "tool_allowlist": ["kql_search", "splunk_search"],
+        "tool_denylist": ["isolate_host", "kill_*"]
+      }
+    },
+    "external-enrichment-mcp": {
+      "type": "http",
+      "url": "https://mcp.public-intel.example/v1/mcp",
+      "headers": {
+        "X-API-Key": "${env:PUBLIC_INTEL_API_KEY}"
+      },
+      "kermion": {
+        "network_zone": "external",
+        "tlp_max": "GREEN",
+        "admiralty_reliability": "B",
+        "passive_only": true,
+        "rate_limit_rps": 0.5,
+        "tool_allowlist": ["lookup_domain", "lookup_ip", "lookup_hash"],
+        "tool_denylist": ["upload_*", "submit_*", "scan_*"]
+      }
+    }
+  }
+}

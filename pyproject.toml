@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kermion"
+version = "0.1.0-alpha.0"
+description = "Order out of Chaos — Autonomous, evidence-backed Dual-Graph Threat Intelligence & Frontier AI Defense framework"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Elisei Keremetskii" }]
+requires-python = ">=3.11"
+
+[project.urls]
+Homepage = "https://github.com/keremetskii/kermion"
+Repository = "https://github.com/keremetskii/kermion"
+Issues = "https://github.com/keremetskii/kermion/issues"
+dependencies = [
+    "click>=8.1",
+    "flask>=3.0",
+    "lxml>=5.0",
+    "python-docx>=1.1",
+    "requests>=2.31",
+    "stix2>=3.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+postgres = [
+    "psycopg[binary]>=3.2",
+]
+llm = [
+    "litellm>=1.60",
+    "pydantic-ai>=0.1",
+]
+pdf = [
+    # Strictly Apache-2.0 / MIT (avoid AGPL pymupdf!)
+    "pypdfium2>=4.30",
+    "pdfplumber>=0.11",
+    "trafilatura>=1.8.0",
+]
+yara = [
+    "yara-x>=1.0.0",
+]
+sigma = [
+    # Isolated optional extra due to LGPL-2.1/3.0 upstream license
+    "pysigma>=0.11",
+]
+mcp = [
+    "mcp>=1.0",
+]
+
+[project.scripts]
+kermion = "kermion.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

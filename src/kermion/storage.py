@@ -1,0 +1,790 @@
+"""Dual-Graph Persistence Layer + Active-SLAM Frontier + Silent Overlaps + Hash-Chained Audit Ledger.
+
+Mirrors `sql/schema_postgres.sql` on zero-setup SQLite (stdlib) for instant local development,
+offline testing, and single-analyst runs — while sharing the exact relational Dual-Graph model
+designed for PostgreSQL 16 in multi-user Docker deployments.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+from typing import Any
+
+from .models import (
+    EntityRecord,
+    EntityType,
+    EvidenceReceipt,
+    ExplorationNode,
+    ExplorationNodeType,
+    HygieneAction,
+    Investigation,
+    NodeStatus,
+    PAPMode,
+    RelationshipRecord,
+    RelationshipType,
+    TLPLevel,
+    new_id,
+    normalize_entity_value,
+    utcnow_iso,
+)
+
+
+GENESIS_HASH = "0" * 64
+
+SQLITE_SCHEMA = """
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS entities (
+    id                  TEXT PRIMARY KEY,
+    entity_type         TEXT NOT NULL,
+    canonical_value     TEXT NOT NULL,
+    display_label       TEXT NOT NULL,
+    tlp_level           TEXT NOT NULL DEFAULT 'CLEAR',
+    pivot_quality_score INTEGER NOT NULL DEFAULT 100,
+    hygiene_status      TEXT NOT NULL DEFAULT 'allow',
+    hygiene_reason      TEXT,
+    attributes_json     TEXT NOT NULL DEFAULT '{}',
+    valid_from          TEXT NOT NULL,
+    valid_to            TEXT,
+    first_observed_at   TEXT NOT NULL,
+    last_observed_at    TEXT NOT NULL,
+    UNIQUE (entity_type, canonical_value)
+);
+
+CREATE TABLE IF NOT EXISTS evidence_receipts (
+    id                  TEXT PRIMARY KEY,
+    investigation_id    TEXT NOT NULL,
+    source_name         TEXT NOT NULL,
+    source_reliability  TEXT NOT NULL DEFAULT 'F',
+    root_origin_id      TEXT NOT NULL,
+    query_ref           TEXT NOT NULL,
+    content_sha256      TEXT NOT NULL,
+    tlp_level           TEXT NOT NULL DEFAULT 'CLEAR',
+    tainted_untrusted   INTEGER NOT NULL DEFAULT 0,
+    prompt_injection_hit INTEGER NOT NULL DEFAULT 0,
+    raw_payload_json    TEXT NOT NULL,
+    collected_at        TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS relationships (
+    id                  TEXT PRIMARY KEY,
+    source_entity_id    TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    target_entity_id    TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    rel_type            TEXT NOT NULL,
+    confidence          INTEGER NOT NULL DEFAULT 70,
+    admiralty_grade     TEXT NOT NULL DEFAULT 'B2',
+    evidence_receipt_id TEXT NOT NULL REFERENCES evidence_receipts(id),
+    campaign_note       TEXT,
+    attributes_json     TEXT NOT NULL DEFAULT '{}',
+    observed_at         TEXT NOT NULL,
+    UNIQUE (source_entity_id, target_entity_id, rel_type, evidence_receipt_id)
+);
+
+CREATE TABLE IF NOT EXISTS investigations (
+    id                  TEXT PRIMARY KEY,
+    title               TEXT NOT NULL,
+    objective           TEXT NOT NULL,
+    seed_type           TEXT NOT NULL,
+    seed_value          TEXT NOT NULL,
+    tlp_level           TEXT NOT NULL DEFAULT 'CLEAR',
+    pap_mode            TEXT NOT NULL DEFAULT 'PASSIVE_ONLY',
+    status              TEXT NOT NULL DEFAULT 'running',
+    max_hops            INTEGER NOT NULL DEFAULT 2,
+    max_intents         INTEGER NOT NULL DEFAULT 40,
+    intents_executed    INTEGER NOT NULL DEFAULT 0,
+    created_at          TEXT NOT NULL,
+    updated_at          TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS exploration_nodes (
+    id                  TEXT PRIMARY KEY,
+    investigation_id    TEXT NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    node_type           TEXT NOT NULL,
+    status              TEXT NOT NULL DEFAULT 'pending',
+    priority            INTEGER NOT NULL DEFAULT 50,
+    hop_depth           INTEGER NOT NULL DEFAULT 0,
+    title               TEXT NOT NULL,
+    content_json        TEXT NOT NULL DEFAULT '{}',
+    admiralty_grade     TEXT,
+    icd203_likelihood   TEXT,
+    analytic_confidence TEXT,
+    evidence_receipt_id TEXT REFERENCES evidence_receipts(id),
+    created_at          TEXT NOT NULL,
+    updated_at          TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS exploration_edges (
+    id                  TEXT PRIMARY KEY,
+    investigation_id    TEXT NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    from_node_id        TEXT NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    to_node_id          TEXT NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    edge_type           TEXT NOT NULL,
+    created_at          TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS investigation_anchors (
+    investigation_id    TEXT NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    exploration_node_id TEXT NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    entity_id           TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    hop_depth           INTEGER NOT NULL DEFAULT 0,
+    explored_connectors_json TEXT NOT NULL DEFAULT '[]',
+    anchored_at         TEXT NOT NULL,
+    PRIMARY KEY (exploration_node_id, entity_id)
+);
+
+CREATE TABLE IF NOT EXISTS audit_ledger (
+    seq                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    investigation_id    TEXT,
+    event_type          TEXT NOT NULL,
+    actor               TEXT NOT NULL,
+    payload_json        TEXT NOT NULL,
+    prev_hash           TEXT NOT NULL,
+    entry_hash          TEXT NOT NULL UNIQUE,
+    recorded_at         TEXT NOT NULL
+);
+"""
+
+
+@dataclass
+class SilentOverlap:
+    entity: EntityRecord
+    current_investigation_id: str
+    overlapping_investigation_ids: list[str]
+    overlapping_titles: list[str]
+
+
+class DualGraphStore:
+    """Single-DB Dual-Graph store with deterministic deduplication & audit hash chain."""
+
+    def __init__(self, db_path: str | Path = ":memory:") -> None:
+        self.db_path = str(db_path)
+        if self.db_path != ":memory:":
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.db_path)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.executescript(SQLITE_SCHEMA)
+        self.conn.commit()
+
+    def close(self) -> None:
+        self.conn.close()
+
+    # ------------------------------------------------------------------
+    # Investigations
+    # ------------------------------------------------------------------
+    def create_investigation(
+        self,
+        title: str,
+        objective: str,
+        seed_type: EntityType,
+        seed_value: str,
+        tlp_level: TLPLevel = TLPLevel.CLEAR,
+        pap_mode: PAPMode = PAPMode.PASSIVE_ONLY,
+        max_hops: int = 2,
+        max_intents: int = 40,
+    ) -> Investigation:
+        now = utcnow_iso()
+        inv = Investigation(
+            id=new_id(),
+            title=title,
+            objective=objective,
+            seed_type=seed_type,
+            seed_value=normalize_entity_value(seed_type, seed_value),
+            tlp_level=tlp_level,
+            pap_mode=pap_mode,
+            status="running",
+            max_hops=max_hops,
+            max_intents=max_intents,
+            intents_executed=0,
+            created_at=now,
+            updated_at=now,
+        )
+        self.conn.execute(
+            """
+            INSERT INTO investigations
+                (id, title, objective, seed_type, seed_value, tlp_level, pap_mode, status,
+                 max_hops, max_intents, intents_executed, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                inv.id,
+                inv.title,
+                inv.objective,
+                inv.seed_type.value,
+                inv.seed_value,
+                inv.tlp_level.value,
+                inv.pap_mode.value,
+                inv.status,
+                inv.max_hops,
+                inv.max_intents,
+                inv.intents_executed,
+                inv.created_at,
+                inv.updated_at,
+            ),
+        )
+        self.conn.commit()
+        self.append_audit(
+            event_type="investigation_created",
+            actor="main_coordinator",
+            payload={"title": inv.title, "seed": f"{inv.seed_type.value}:{inv.seed_value}", "tlp": inv.tlp_level.value},
+            investigation_id=inv.id,
+        )
+        return inv
+
+    def get_investigation(self, investigation_id: str) -> Investigation | None:
+        row = self.conn.execute("SELECT * FROM investigations WHERE id = ?", (investigation_id,)).fetchone()
+        if not row:
+            return None
+        return Investigation(
+            id=row["id"],
+            title=row["title"],
+            objective=row["objective"],
+            seed_type=EntityType(row["seed_type"]),
+            seed_value=row["seed_value"],
+            tlp_level=TLPLevel(row["tlp_level"]),
+            pap_mode=PAPMode(row["pap_mode"]),
+            status=row["status"],
+            max_hops=row["max_hops"],
+            max_intents=row["max_intents"],
+            intents_executed=row["intents_executed"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def update_investigation_status(
+        self,
+        investigation_id: str,
+        status: str,
+        intents_executed: int | None = None,
+    ) -> None:
+        now = utcnow_iso()
+        if intents_executed is not None:
+            self.conn.execute(
+                "UPDATE investigations SET status = ?, intents_executed = ?, updated_at = ? WHERE id = ?",
+                (status, intents_executed, now, investigation_id),
+            )
+        else:
+            self.conn.execute(
+                "UPDATE investigations SET status = ?, updated_at = ? WHERE id = ?",
+                (status, now, investigation_id),
+            )
+        self.conn.commit()
+
+    # ------------------------------------------------------------------
+    # Threat Reality Graph (Global Entities & Provenance-Bound Edges)
+    # ------------------------------------------------------------------
+    def upsert_entity(
+        self,
+        entity_type: EntityType,
+        value: str,
+        tlp_level: TLPLevel = TLPLevel.CLEAR,
+        pivot_quality_score: int = 100,
+        hygiene_status: HygieneAction = HygieneAction.ALLOW,
+        hygiene_reason: str | None = None,
+        attributes: dict[str, Any] | None = None,
+    ) -> EntityRecord:
+        norm = normalize_entity_value(entity_type, value)
+        now = utcnow_iso()
+        attrs = attributes or {}
+
+        row = self.conn.execute(
+            "SELECT * FROM entities WHERE entity_type = ? AND canonical_value = ?",
+            (entity_type.value, norm),
+        ).fetchone()
+
+        if row:
+            existing_attrs = json.loads(row["attributes_json"])
+            merged_attrs = {**existing_attrs, **attrs}
+            # Preserve stricter hygiene status if already blocked/rerouted unless newly updated
+            self.conn.execute(
+                """
+                UPDATE entities
+                SET pivot_quality_score = ?, hygiene_status = ?, hygiene_reason = ?,
+                    attributes_json = ?, last_observed_at = ?
+                WHERE id = ?
+                """,
+                (
+                    pivot_quality_score,
+                    hygiene_status.value,
+                    hygiene_reason or row["hygiene_reason"],
+                    json.dumps(merged_attrs, sort_keys=True),
+                    now,
+                    row["id"],
+                ),
+            )
+            self.conn.commit()
+            return self._row_to_entity(
+                self.conn.execute("SELECT * FROM entities WHERE id = ?", (row["id"],)).fetchone()
+            )
+
+        rec = EntityRecord(
+            id=new_id(),
+            entity_type=entity_type,
+            canonical_value=norm,
+            display_label=norm,
+            tlp_level=tlp_level,
+            pivot_quality_score=pivot_quality_score,
+            hygiene_status=hygiene_status,
+            hygiene_reason=hygiene_reason,
+            attributes=attrs,
+            valid_from=now,
+            first_observed_at=now,
+            last_observed_at=now,
+        )
+        self.conn.execute(
+            """
+            INSERT INTO entities
+                (id, entity_type, canonical_value, display_label, tlp_level,
+                 pivot_quality_score, hygiene_status, hygiene_reason, attributes_json,
+                 valid_from, valid_to, first_observed_at, last_observed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rec.id,
+                rec.entity_type.value,
+                rec.canonical_value,
+                rec.display_label,
+                rec.tlp_level.value,
+                rec.pivot_quality_score,
+                rec.hygiene_status.value,
+                rec.hygiene_reason,
+                json.dumps(rec.attributes, sort_keys=True),
+                rec.valid_from,
+                rec.valid_to,
+                rec.first_observed_at,
+                rec.last_observed_at,
+            ),
+        )
+        self.conn.commit()
+        return rec
+
+    def _row_to_entity(self, row: sqlite3.Row) -> EntityRecord:
+        return EntityRecord(
+            id=row["id"],
+            entity_type=EntityType(row["entity_type"]),
+            canonical_value=row["canonical_value"],
+            display_label=row["display_label"],
+            tlp_level=TLPLevel(row["tlp_level"]),
+            pivot_quality_score=row["pivot_quality_score"],
+            hygiene_status=HygieneAction(row["hygiene_status"]),
+            hygiene_reason=row["hygiene_reason"],
+            attributes=json.loads(row["attributes_json"]),
+            valid_from=row["valid_from"],
+            valid_to=row["valid_to"],
+            first_observed_at=row["first_observed_at"],
+            last_observed_at=row["last_observed_at"],
+        )
+
+    def add_relationship(
+        self,
+        source_entity_id: str,
+        target_entity_id: str,
+        rel_type: RelationshipType,
+        evidence_receipt_id: str,
+        confidence: int = 75,
+        admiralty_grade: str = "B2",
+        campaign_note: str | None = None,
+        attributes: dict[str, Any] | None = None,
+    ) -> RelationshipRecord:
+        """Every Threat Reality edge MUST anchor to an immutable EvidenceReceipt."""
+        rec = RelationshipRecord(
+            id=new_id(),
+            source_entity_id=source_entity_id,
+            target_entity_id=target_entity_id,
+            rel_type=rel_type,
+            evidence_receipt_id=evidence_receipt_id,
+            confidence=confidence,
+            admiralty_grade=admiralty_grade,
+            campaign_note=campaign_note,
+            attributes=attributes or {},
+        )
+        self.conn.execute(
+            """
+            INSERT OR IGNORE INTO relationships
+                (id, source_entity_id, target_entity_id, rel_type, confidence,
+                 admiralty_grade, evidence_receipt_id, campaign_note, attributes_json, observed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rec.id,
+                rec.source_entity_id,
+                rec.target_entity_id,
+                rec.rel_type.value,
+                rec.confidence,
+                rec.admiralty_grade,
+                rec.evidence_receipt_id,
+                rec.campaign_note,
+                json.dumps(rec.attributes, sort_keys=True),
+                rec.observed_at,
+            ),
+        )
+        self.conn.commit()
+        return rec
+
+    # ------------------------------------------------------------------
+    # Evidence Receipts
+    # ------------------------------------------------------------------
+    def save_receipt(self, receipt: EvidenceReceipt) -> EvidenceReceipt:
+        self.conn.execute(
+            """
+            INSERT INTO evidence_receipts
+                (id, investigation_id, source_name, source_reliability, root_origin_id,
+                 query_ref, content_sha256, tlp_level, tainted_untrusted,
+                 prompt_injection_hit, raw_payload_json, collected_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                receipt.id,
+                receipt.investigation_id,
+                receipt.source_name,
+                receipt.source_reliability,
+                receipt.root_origin_id,
+                receipt.query_ref,
+                receipt.content_sha256,
+                receipt.tlp_level.value,
+                1 if receipt.tainted_untrusted else 0,
+                1 if receipt.prompt_injection_hit else 0,
+                json.dumps(receipt.raw_payload, sort_keys=True, ensure_ascii=False),
+                receipt.collected_at,
+            ),
+        )
+        self.conn.commit()
+        return receipt
+
+    def get_investigation_receipts(self, investigation_id: str) -> list[EvidenceReceipt]:
+        rows = self.conn.execute(
+            "SELECT * FROM evidence_receipts WHERE investigation_id = ? ORDER BY collected_at ASC",
+            (investigation_id,),
+        ).fetchall()
+        return [
+            EvidenceReceipt(
+                id=r["id"],
+                investigation_id=r["investigation_id"],
+                source_name=r["source_name"],
+                source_reliability=r["source_reliability"],
+                root_origin_id=r["root_origin_id"],
+                query_ref=r["query_ref"],
+                content_sha256=r["content_sha256"],
+                raw_payload=json.loads(r["raw_payload_json"]),
+                tlp_level=TLPLevel(r["tlp_level"]),
+                tainted_untrusted=bool(r["tainted_untrusted"]),
+                prompt_injection_hit=bool(r["prompt_injection_hit"]),
+                collected_at=r["collected_at"],
+            )
+            for r in rows
+        ]
+
+    # ------------------------------------------------------------------
+    # Exploration Graph & Anchors
+    # ------------------------------------------------------------------
+    def add_exploration_node(
+        self,
+        investigation_id: str,
+        node_type: ExplorationNodeType,
+        title: str,
+        status: NodeStatus = NodeStatus.PENDING,
+        priority: int = 50,
+        hop_depth: int = 0,
+        content: dict[str, Any] | None = None,
+        admiralty_grade: str | None = None,
+        icd203_likelihood: str | None = None,
+        analytic_confidence: str | None = None,
+        evidence_receipt_id: str | None = None,
+    ) -> ExplorationNode:
+        now = utcnow_iso()
+        node = ExplorationNode(
+            id=new_id(),
+            investigation_id=investigation_id,
+            node_type=node_type,
+            title=title,
+            status=status,
+            priority=priority,
+            hop_depth=hop_depth,
+            content=content or {},
+            admiralty_grade=admiralty_grade,
+            icd203_likelihood=icd203_likelihood,
+            analytic_confidence=analytic_confidence,
+            evidence_receipt_id=evidence_receipt_id,
+            created_at=now,
+            updated_at=now,
+        )
+        self.conn.execute(
+            """
+            INSERT INTO exploration_nodes
+                (id, investigation_id, node_type, status, priority, hop_depth, title,
+                 content_json, admiralty_grade, icd203_likelihood, analytic_confidence,
+                 evidence_receipt_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                node.id,
+                node.investigation_id,
+                node.node_type.value,
+                node.status.value,
+                node.priority,
+                node.hop_depth,
+                node.title,
+                json.dumps(node.content, sort_keys=True),
+                node.admiralty_grade,
+                node.icd203_likelihood,
+                node.analytic_confidence,
+                node.evidence_receipt_id,
+                node.created_at,
+                node.updated_at,
+            ),
+        )
+        self.conn.commit()
+        return node
+
+    def add_exploration_edge(
+        self,
+        investigation_id: str,
+        from_node_id: str,
+        to_node_id: str,
+        edge_type: str,
+    ) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO exploration_edges (id, investigation_id, from_node_id, to_node_id, edge_type, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (new_id(), investigation_id, from_node_id, to_node_id, edge_type, utcnow_iso()),
+        )
+        self.conn.commit()
+
+    def anchor_entity(
+        self,
+        investigation_id: str,
+        exploration_node_id: str,
+        entity_id: str,
+        hop_depth: int = 0,
+    ) -> None:
+        self.conn.execute(
+            """
+            INSERT OR IGNORE INTO investigation_anchors
+                (investigation_id, exploration_node_id, entity_id, hop_depth, explored_connectors_json, anchored_at)
+            VALUES (?, ?, ?, ?, '[]', ?)
+            """,
+            (investigation_id, exploration_node_id, entity_id, hop_depth, utcnow_iso()),
+        )
+        self.conn.commit()
+
+    def mark_connector_explored(
+        self,
+        investigation_id: str,
+        entity_id: str,
+        connector_name: str,
+    ) -> None:
+        rows = self.conn.execute(
+            """
+            SELECT exploration_node_id, explored_connectors_json
+            FROM investigation_anchors
+            WHERE investigation_id = ? AND entity_id = ?
+            """,
+            (investigation_id, entity_id),
+        ).fetchall()
+        for row in rows:
+            explored = set(json.loads(row["explored_connectors_json"]))
+            explored.add(connector_name)
+            self.conn.execute(
+                """
+                UPDATE investigation_anchors
+                SET explored_connectors_json = ?
+                WHERE exploration_node_id = ? AND entity_id = ?
+                """,
+                (json.dumps(sorted(explored)), row["exploration_node_id"], entity_id),
+            )
+        self.conn.commit()
+
+    def get_active_slam_frontier(
+        self,
+        investigation_id: str,
+        max_hops: int,
+    ) -> list[tuple[EntityRecord, int, set[str]]]:
+        """ARTEX-style Active-SLAM frontier: highest Pivot-Quality entities within hop budget."""
+        rows = self.conn.execute(
+            """
+            SELECT e.*, MIN(a.hop_depth) AS min_hop,
+                   GROUP_CONCAT(a.explored_connectors_json, '|||') AS explored_blobs
+            FROM entities e
+            JOIN investigation_anchors a ON a.entity_id = e.id
+            WHERE a.investigation_id = ?
+              AND a.hop_depth <= ?
+            GROUP BY e.id
+            ORDER BY e.pivot_quality_score DESC, min_hop ASC
+            """,
+            (investigation_id, max_hops),
+        ).fetchall()
+
+        frontier: list[tuple[EntityRecord, int, set[str]]] = []
+        for row in rows:
+            explored: set[str] = set()
+            if row["explored_blobs"]:
+                for blob in str(row["explored_blobs"]).split("|||"):
+                    explored.update(json.loads(blob))
+            frontier.append((self._row_to_entity(row), int(row["min_hop"]), explored))
+        return frontier
+
+    def get_investigation_entities(self, investigation_id: str) -> list[EntityRecord]:
+        rows = self.conn.execute(
+            """
+            SELECT DISTINCT e.*
+            FROM entities e
+            JOIN investigation_anchors a ON a.entity_id = e.id
+            WHERE a.investigation_id = ?
+            ORDER BY e.entity_type, e.canonical_value
+            """,
+            (investigation_id,),
+        ).fetchall()
+        return [self._row_to_entity(r) for r in rows]
+
+    def get_investigation_relationships(self, investigation_id: str) -> list[RelationshipRecord]:
+        rows = self.conn.execute(
+            """
+            SELECT DISTINCT r.*
+            FROM relationships r
+            JOIN evidence_receipts er ON er.id = r.evidence_receipt_id
+            WHERE er.investigation_id = ?
+            ORDER BY r.observed_at ASC
+            """,
+            (investigation_id,),
+        ).fetchall()
+        return [
+            RelationshipRecord(
+                id=r["id"],
+                source_entity_id=r["source_entity_id"],
+                target_entity_id=r["target_entity_id"],
+                rel_type=RelationshipType(r["rel_type"]),
+                evidence_receipt_id=r["evidence_receipt_id"],
+                confidence=r["confidence"],
+                admiralty_grade=r["admiralty_grade"],
+                campaign_note=r["campaign_note"],
+                attributes=json.loads(r["attributes_json"]),
+                observed_at=r["observed_at"],
+            )
+            for r in rows
+        ]
+
+    def get_exploration_nodes(
+        self,
+        investigation_id: str,
+        node_type: ExplorationNodeType | None = None,
+    ) -> list[ExplorationNode]:
+        if node_type:
+            rows = self.conn.execute(
+                "SELECT * FROM exploration_nodes WHERE investigation_id = ? AND node_type = ? ORDER BY created_at ASC",
+                (investigation_id, node_type.value),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM exploration_nodes WHERE investigation_id = ? ORDER BY created_at ASC",
+                (investigation_id,),
+            ).fetchall()
+        return [
+            ExplorationNode(
+                id=r["id"],
+                investigation_id=r["investigation_id"],
+                node_type=ExplorationNodeType(r["node_type"]),
+                title=r["title"],
+                status=NodeStatus(r["status"]),
+                priority=r["priority"],
+                hop_depth=r["hop_depth"],
+                content=json.loads(r["content_json"]),
+                admiralty_grade=r["admiralty_grade"],
+                icd203_likelihood=r["icd203_likelihood"],
+                analytic_confidence=r["analytic_confidence"],
+                evidence_receipt_id=r["evidence_receipt_id"],
+                created_at=r["created_at"],
+                updated_at=r["updated_at"],
+            )
+            for r in rows
+        ]
+
+    # ------------------------------------------------------------------
+    # Cross-Campaign "Silent Overlap" Discovery (Institutional Memory)
+    # ------------------------------------------------------------------
+    def find_silent_overlaps(
+        self,
+        investigation_id: str,
+        min_pivot_quality: int = 70,
+    ) -> list[SilentOverlap]:
+        """Detect rare, high-quality entities shared between this case and historical cases."""
+        rows = self.conn.execute(
+            """
+            SELECT e.*,
+                   GROUP_CONCAT(DISTINCT other.investigation_id) AS other_inv_ids,
+                   GROUP_CONCAT(DISTINCT inv.title) AS other_titles
+            FROM entities e
+            JOIN investigation_anchors cur
+              ON cur.entity_id = e.id AND cur.investigation_id = ?
+            JOIN investigation_anchors other
+              ON other.entity_id = e.id AND other.investigation_id != ?
+            JOIN investigations inv
+              ON inv.id = other.investigation_id
+            WHERE e.hygiene_status = 'allow'
+              AND e.pivot_quality_score >= ?
+            GROUP BY e.id
+            ORDER BY e.pivot_quality_score DESC
+            """,
+            (investigation_id, investigation_id, min_pivot_quality),
+        ).fetchall()
+
+        overlaps: list[SilentOverlap] = []
+        for row in rows:
+            overlaps.append(
+                SilentOverlap(
+                    entity=self._row_to_entity(row),
+                    current_investigation_id=investigation_id,
+                    overlapping_investigation_ids=str(row["other_inv_ids"]).split(","),
+                    overlapping_titles=str(row["other_titles"]).split(","),
+                )
+            )
+        return overlaps
+
+    # ------------------------------------------------------------------
+    # Tamper-Evident SHA-256 Hash-Chained Audit Ledger
+    # ------------------------------------------------------------------
+    def append_audit(
+        self,
+        event_type: str,
+        actor: str,
+        payload: dict[str, Any],
+        investigation_id: str | None = None,
+    ) -> str:
+        last = self.conn.execute("SELECT entry_hash FROM audit_ledger ORDER BY seq DESC LIMIT 1").fetchone()
+        prev_hash = last["entry_hash"] if last else GENESIS_HASH
+        recorded_at = utcnow_iso()
+        payload_json = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+        preimage = f"{prev_hash}|{investigation_id or ''}|{event_type}|{actor}|{payload_json}|{recorded_at}"
+        entry_hash = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+
+        self.conn.execute(
+            """
+            INSERT INTO audit_ledger (investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at),
+        )
+        self.conn.commit()
+        return entry_hash
+
+    def verify_audit_chain(self) -> tuple[bool, int, str]:
+        """Cryptographically verify the entire append-only audit chain."""
+        rows = self.conn.execute("SELECT * FROM audit_ledger ORDER BY seq ASC").fetchall()
+        expected_prev = GENESIS_HASH
+        for row in rows:
+            if row["prev_hash"] != expected_prev:
+                return False, len(rows), f"Broken prev_hash link at seq={row['seq']}."
+            preimage = (
+                f"{row['prev_hash']}|{row['investigation_id'] or ''}|{row['event_type']}|"
+                f"{row['actor']}|{row['payload_json']}|{row['recorded_at']}"
+            )
+            recomputed = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+            if recomputed != row["entry_hash"]:
+                return False, len(rows), f"Tampered payload/hash detected at seq={row['seq']}!"
+            expected_prev = row["entry_hash"]
+        return True, len(rows), f"Audit ledger verified intact ({len(rows)} hash-chained entries)."

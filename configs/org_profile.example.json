@@ -1,0 +1,19 @@
+{
+  "org_name": "Example European FinTech Bank",
+  "industry": "Financial Services / Retail Banking",
+  "countries": ["CZ", "DE", "EU"],
+  "domains": ["czechbank.example", "ebanking.czechbank.example"],
+  "brand_keywords": ["czechbank"],
+  "owned_asns": ["AS64512"],
+  "tech_stack_cpes": [
+    "cpe:2.3:a:ivanti:connect_secure:*:*:*:*:*:*:*:*",
+    "cpe:2.3:a:fortinet:fortios:*:*:*:*:*:*:*:*",
+    "cpe:2.3:a:microsoft:exchange_server:*:*:*:*:*:*:*:*"
+  ],
+  "critical_vendors": ["connectwise", "cloudbackup-vendor", "swift-gateway-msp"],
+  "pirs": [
+    "Financial phishing and infostealer campaigns targeting Czech banking customers",
+    "Exploitation of internet-facing Ivanti or Fortinet VPN appliances",
+    "Ransomware or IAB compromises affecting critical European MSP vendors"
+  ]
+}

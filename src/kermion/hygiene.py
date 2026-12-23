@@ -1,0 +1,403 @@
+"""Deterministic Pivot Hygiene Engine ("Anti-Explosion Kernel").
+
+Evaluates candidate entities BEFORE autonomous graph expansion to prevent the
+5 classic traps that destroy naive AI CTI pivoting:
+  1. CDN / Reverse Proxy edge IPs (Cloudflare, Fastly, AWS CloudFront, Google)
+  2. Private / Loopback / Cloud Metadata SSRF targets (RFC1918, 169.254.169.254)
+  3. Sinkholes (Shadowserver, Spamhaus, CERT, Microsoft sinkhole infrastructure)
+  4. Domain Parking (Sedo, Bodis, GoDaddy/Dan parking nameservers & HTML markers)
+  5. High-density Shared Hosting & Generic Automated CA certificates (Let's Encrypt)
+
+Also supports ingesting official `MISP/misp-warninglists` JSON files (CC0/BSD-2).
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+from pathlib import Path
+from typing import Any
+
+from .models import EntityType, HygieneAction, PivotHygieneVerdict, normalize_entity_value
+
+
+# Built-in baseline ranges (production sync updates these from official vendor endpoints & MISP warninglists)
+CLOUDFLARE_V4_CIDRS = [
+    "173.245.48.0/20",
+    "103.21.244.0/22",
+    "103.22.200.0/22",
+    "103.31.4.0/22",
+    "141.101.64.0/18",
+    "108.162.192.0/18",
+    "190.93.240.0/20",
+    "188.114.96.0/20",
+    "197.234.240.0/22",
+    "198.41.128.0/17",
+    "162.158.0.0/15",
+    "104.16.0.0/13",
+    "104.24.0.0/14",
+    "172.64.0.0/13",
+    "131.0.72.0/22",
+]
+
+FASTLY_V4_CIDRS = [
+    "23.235.32.0/20",
+    "43.249.72.0/22",
+    "103.244.50.0/24",
+    "103.245.222.0/23",
+    "103.245.224.0/24",
+    "151.101.0.0/16",
+    "199.232.0.0/16",
+]
+
+PUBLIC_DNS_AND_INFRA_IPS = {
+    "1.1.1.1",
+    "1.0.0.1",
+    "8.8.8.8",
+    "8.8.4.4",
+    "9.9.9.9",
+    "208.67.222.222",
+    "208.67.220.220",
+}
+
+KNOWN_SINKHOLE_MARKERS = (
+    "sinkhole",
+    "shadowserver.org",
+    "spamhaus",
+    "abuse.ch",
+    "blackhole",
+    "kaspersky-sinkhole",
+    "microsoft-sinkhole",
+    "cert.pl",
+)
+
+PARKING_NS_SUFFIXES = (
+    "sedoparking.com",
+    "bodis.com",
+    "parkingcrew.net",
+    "above.com",
+    "domaincontrol.com",
+    "dan.com",
+    "afternic.com",
+    "cashparking.com",
+    "parklogic.com",
+)
+
+PARKING_HTML_MARKERS = (
+    "sedoparking",
+    "this domain is for sale",
+    "buy this domain",
+    "parked free, courtesy of",
+    "bodis.com/parking",
+    "afternic.com",
+)
+
+GENERIC_AUTOMATED_CAS = (
+    "let's encrypt",
+    "r3",
+    "r10",
+    "r11",
+    "e5",
+    "e6",
+    "zerossl",
+    "google trust services",
+    "cloudflare inc ecc ca",
+)
+
+CDN_ASNS = {
+    "AS13335": "Cloudflare",
+    "AS54113": "Fastly",
+    "AS20940": "Akamai",
+    "AS16625": "Akamai",
+}
+
+SHARED_HOSTING_DOMAIN_THRESHOLD = 50
+
+
+class PivotHygieneEngine:
+    """Code-enforced pre-pivot hygiene gate with MISP warninglist support."""
+
+    def __init__(self) -> None:
+        self._cdn_networks: list[tuple[str, ipaddress.IPv4Network | ipaddress.IPv6Network]] = []
+        self._sinkhole_networks: list[tuple[str, ipaddress.IPv4Network | ipaddress.IPv6Network]] = []
+        self._warninglist_values: dict[str, set[str]] = {}
+        self._load_builtin_ranges()
+
+    def _load_builtin_ranges(self) -> None:
+        for cidr in CLOUDFLARE_V4_CIDRS:
+            self._cdn_networks.append(("cdn_cloudflare", ipaddress.ip_network(cidr)))
+        for cidr in FASTLY_V4_CIDRS:
+            self._cdn_networks.append(("cdn_fastly", ipaddress.ip_network(cidr)))
+        # Well-known public sinkhole demonstration ranges (extendable via MISP warninglists)
+        for cidr in ("199.2.137.0/24",):  # Example Shadowserver sinkhole block
+            self._sinkhole_networks.append(("sinkhole_shadowserver", ipaddress.ip_network(cidr)))
+
+    def load_misp_warninglist_json(self, path: str | Path) -> int:
+        """Load an official MISP warninglist JSON file (CC0-1.0 / BSD-2-Clause)."""
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        list_name = data.get("name", Path(path).stem)
+        entries = data.get("list", [])
+        loaded = 0
+        bucket = self._warninglist_values.setdefault(list_name, set())
+        for item in entries:
+            if not isinstance(item, str):
+                continue
+            item = item.strip()
+            if "/" in item:
+                try:
+                    net = ipaddress.ip_network(item, strict=False)
+                    if "sinkhole" in list_name.lower():
+                        self._sinkhole_networks.append((list_name, net))
+                    else:
+                        self._cdn_networks.append((list_name, net))
+                    loaded += 1
+                    continue
+                except ValueError:
+                    pass
+            bucket.add(item.lower())
+            loaded += 1
+        return loaded
+
+    def evaluate(
+        self,
+        entity_type: EntityType,
+        value: str,
+        context: dict[str, Any] | None = None,
+    ) -> PivotHygieneVerdict:
+        """Return deterministic ALLOW / REROUTE / BLOCK verdict and Pivot Quality Score (0-100)."""
+        ctx = context or {}
+        norm = normalize_entity_value(entity_type, value)
+
+        # Check loaded MISP warninglists first
+        for list_name, values in self._warninglist_values.items():
+            if norm.lower() in values:
+                return PivotHygieneVerdict(
+                    action=HygieneAction.BLOCK,
+                    pivot_quality_score=5,
+                    category="misp_warninglist",
+                    reason=f"Entity '{norm}' matched MISP warninglist '{list_name}'.",
+                    matched_rule=list_name,
+                )
+
+        if entity_type == EntityType.IP:
+            return self._evaluate_ip(norm, ctx)
+        if entity_type == EntityType.DOMAIN:
+            return self._evaluate_domain(norm, ctx)
+        if entity_type == EntityType.ASN:
+            return self._evaluate_asn(norm)
+        if entity_type == EntityType.CERTIFICATE:
+            return self._evaluate_cert(norm, ctx)
+
+        # High-signal artifacts (Telegram bot tokens, Discord webhooks, SHA-256, JA4X, favicon hashes, CVEs)
+        if entity_type in (
+            EntityType.TELEGRAM_BOT,
+            EntityType.DISCORD_WEBHOOK,
+            EntityType.JA4_FINGERPRINT,
+            EntityType.FAVICON_HASH,
+            EntityType.SHA256,
+            EntityType.CVE,
+        ):
+            return PivotHygieneVerdict(
+                action=HygieneAction.ALLOW,
+                pivot_quality_score=95,
+                category="high_signal_artifact",
+                reason=f"High-signal {entity_type.value} artifact suitable for low-noise pivoting.",
+            )
+
+        return PivotHygieneVerdict(
+            action=HygieneAction.ALLOW,
+            pivot_quality_score=80,
+            category="standard",
+            reason="No pivot-explosion traps triggered.",
+        )
+
+    def _evaluate_ip(self, ip_str: str, ctx: dict[str, Any]) -> PivotHygieneVerdict:
+        try:
+            ip_obj = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return PivotHygieneVerdict(
+                action=HygieneAction.BLOCK,
+                pivot_quality_score=0,
+                category="invalid_ip",
+                reason=f"Malformed IP address '{ip_str}'.",
+            )
+
+        # 1. Hard SSRF / Private / Loopback / Cloud Metadata guard (ARTEX GHSA lesson!)
+        if ip_obj.is_link_local or ip_str == "169.254.169.254":
+            return PivotHygieneVerdict(
+                action=HygieneAction.BLOCK,
+                pivot_quality_score=0,
+                category="cloud_metadata_or_link_local",
+                reason="Link-local / cloud metadata IP blocked to prevent SSRF & internal leakage.",
+                matched_rule="rfc3927_metadata_guard",
+            )
+        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_multicast or ip_obj.is_reserved:
+            return PivotHygieneVerdict(
+                action=HygieneAction.BLOCK,
+                pivot_quality_score=0,
+                category="non_routable_ip",
+                reason="Private/loopback/reserved IP has no public CTI pivot value and is blocked.",
+                matched_rule="rfc1918_guard",
+            )
+
+        # 2. Public recursive resolvers
+        if ip_str in PUBLIC_DNS_AND_INFRA_IPS:
+            return PivotHygieneVerdict(
+                action=HygieneAction.BLOCK,
+                pivot_quality_score=5,
+                category="public_resolver",
+                reason=f"Public DNS resolver '{ip_str}' blocked to prevent hairball graph explosion.",
+                matched_rule="public_resolver_guard",
+            )
+
+        # 3. Known Sinkholes (CIDR or hostname/PTR hint)
+        for name, net in self._sinkhole_networks:
+            if ip_obj in net:
+                return PivotHygieneVerdict(
+                    action=HygieneAction.BLOCK,
+                    pivot_quality_score=0,
+                    category="sinkhole",
+                    reason=f"IP '{ip_str}' belongs to known sinkhole range ({name}). Do not correlate victims/families here.",
+                    matched_rule=name,
+                )
+        hostnames = [str(h).lower() for h in ctx.get("hostnames", [])]
+        if any(marker in h for h in hostnames for marker in KNOWN_SINKHOLE_MARKERS):
+            return PivotHygieneVerdict(
+                action=HygieneAction.BLOCK,
+                pivot_quality_score=0,
+                category="sinkhole_ptr",
+                reason=f"IP '{ip_str}' has sinkhole PTR/hostname ({hostnames}); blocking campaign cross-contamination.",
+                matched_rule="sinkhole_hostname_marker",
+            )
+
+        # 4. CDN / Reverse Proxy Edge IP -> REROUTE to Origin IP Unwrap!
+        for name, net in self._cdn_networks:
+            if ip_obj in net:
+                return PivotHygieneVerdict(
+                    action=HygieneAction.REROUTE,
+                    pivot_quality_score=15,
+                    category=name,
+                    reason=(
+                        f"IP '{ip_str}' is a shared CDN edge ({name}). "
+                        "Raw reverse-IP pivoting would pull millions of unrelated sites."
+                    ),
+                    reroute_suggestions=[
+                        "origin_unwrap_ct_sans",
+                        "origin_unwrap_historical_pdns",
+                        "origin_unwrap_favicon_mmh3",
+                        "origin_unwrap_spf_mx_leak",
+                    ],
+                    matched_rule=name,
+                )
+
+        # 5. Shared Hosting Density Trap
+        cohosted_count = int(ctx.get("cohosted_domain_count", 0) or 0)
+        if cohosted_count > SHARED_HOSTING_DOMAIN_THRESHOLD:
+            return PivotHygieneVerdict(
+                action=HygieneAction.REROUTE,
+                pivot_quality_score=25,
+                category="shared_hosting_high_density",
+                reason=(
+                    f"IP '{ip_str}' hosts {cohosted_count} domains (>{SHARED_HOSTING_DOMAIN_THRESHOLD} threshold). "
+                    "Require secondary artifact (favicon/cert/HTML hash) before linking neighbors."
+                ),
+                reroute_suggestions=[
+                    "pivot_by_favicon_or_dom_hash",
+                    "pivot_by_tls_cert_serial",
+                ],
+                matched_rule="shared_hosting_density_cap",
+            )
+
+        # 6. Dedicated / clean IP
+        score = 88
+        if ctx.get("open_ports"):
+            score = min(95, score + 5)
+        return PivotHygieneVerdict(
+            action=HygieneAction.ALLOW,
+            pivot_quality_score=score,
+            category="dedicated_or_low_density_ip",
+            reason="Public routable IP passed CDN, sinkhole, metadata, and density checks.",
+        )
+
+    def _evaluate_domain(self, domain: str, ctx: dict[str, Any]) -> PivotHygieneVerdict:
+        if any(marker in domain for marker in KNOWN_SINKHOLE_MARKERS):
+            return PivotHygieneVerdict(
+                action=HygieneAction.BLOCK,
+                pivot_quality_score=0,
+                category="sinkhole_domain",
+                reason=f"Domain '{domain}' matches known sinkhole pattern.",
+                matched_rule="sinkhole_domain_marker",
+            )
+
+        # Parking detection via NS or HTML snippet
+        nameservers = [str(ns).lower().rstrip(".") for ns in ctx.get("nameservers", [])]
+        for ns in nameservers:
+            if any(ns.endswith(suffix) for suffix in PARKING_NS_SUFFIXES):
+                return PivotHygieneVerdict(
+                    action=HygieneAction.BLOCK,
+                    pivot_quality_score=10,
+                    category="domain_parking_ns",
+                    reason=(
+                        f"Domain '{domain}' uses parking nameserver '{ns}'. "
+                        "HTML/IP pivots from parked domains create false APT clusters."
+                    ),
+                    matched_rule=f"parking_ns:{ns}",
+                )
+
+        html_snippet = str(ctx.get("html_snippet", "")).lower()
+        for marker in PARKING_HTML_MARKERS:
+            if marker in html_snippet:
+                return PivotHygieneVerdict(
+                    action=HygieneAction.BLOCK,
+                    pivot_quality_score=10,
+                    category="domain_parking_html",
+                    reason=f"Domain '{domain}' displays parking boilerplate ('{marker}').",
+                    matched_rule=f"parking_html:{marker}",
+                )
+
+        return PivotHygieneVerdict(
+            action=HygieneAction.ALLOW,
+            pivot_quality_score=90,
+            category="standard_domain",
+            reason="Domain passed sinkhole and parking checks.",
+        )
+
+    def _evaluate_asn(self, asn: str) -> PivotHygieneVerdict:
+        if asn in CDN_ASNS:
+            provider = CDN_ASNS[asn]
+            return PivotHygieneVerdict(
+                action=HygieneAction.REROUTE,
+                pivot_quality_score=15,
+                category=f"cdn_asn_{provider.lower()}",
+                reason=f"{asn} ({provider}) is a global CDN ASN; do not attribute co-located customers.",
+                reroute_suggestions=["origin_unwrap_ct_sans", "origin_unwrap_favicon_mmh3"],
+                matched_rule=asn,
+            )
+        return PivotHygieneVerdict(
+            action=HygieneAction.ALLOW,
+            pivot_quality_score=75,
+            category="standard_asn",
+            reason="ASN passed global CDN exclusion list.",
+        )
+
+    def _evaluate_cert(self, cert_val: str, ctx: dict[str, Any]) -> PivotHygieneVerdict:
+        issuer = str(ctx.get("issuer", "")).lower()
+        san_count = int(ctx.get("san_count", 1) or 1)
+        if any(ca in issuer for ca in GENERIC_AUTOMATED_CAS) and san_count > 25:
+            return PivotHygieneVerdict(
+                action=HygieneAction.REROUTE,
+                pivot_quality_score=20,
+                category="generic_bulk_ca_cert",
+                reason=(
+                    f"Certificate '{cert_val[:20]}...' is a shared automated CA cert ({issuer}) "
+                    f"with {san_count} SANs. Layer with JA4X/HTTP headers before clustering."
+                ),
+                reroute_suggestions=["layer_with_ja4x_and_http_headers"],
+                matched_rule="generic_automated_ca_san_cap",
+            )
+        return PivotHygieneVerdict(
+            action=HygieneAction.ALLOW,
+            pivot_quality_score=88,
+            category="distinct_certificate",
+            reason="Certificate passed generic bulk-CA filter.",
+        )

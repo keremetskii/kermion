@@ -1,0 +1,42 @@
+{
+  "framework_id": "vendor_financial_crime_matrix",
+  "name": "Example Custom Organization Framework — Financial Crime & Stealer Assessment",
+  "description": "Demonstrates how an organization plugs its own proprietary CTI methodology directly into Kermion.",
+  "author": "Example Financial TI Team",
+  "dimensions": [
+    {
+      "dimension_id": "brand_lure_infra",
+      "name": "1. Brand Impersonation & Lure Infrastructure",
+      "description": "Phishing domains, reverse-proxy/CDN edge vs uncovered origin servers, and certificates.",
+      "entity_types": ["domain", "url", "ip", "certificate", "favicon_hash"],
+      "keyword_hints": ["phish", "bank", "origin", "cloudflare", "spf"],
+      "weight": 1.5,
+      "required": true,
+      "abstain_if_empty": true
+    },
+    {
+      "dimension_id": "stealer_exfil_chain",
+      "name": "2. Infostealer Payload & Exfiltration Channel",
+      "description": "Payload hashes, Telegram Bot Tokens, Discord Webhooks, and behavioral ATT&CK techniques.",
+      "entity_types": ["sha256", "malware", "telegram_bot", "discord_webhook", "attack_pattern"],
+      "keyword_hints": ["stealer", "telegram", "webhook", "cookie", "T1059"],
+      "weight": 2.0,
+      "required": true,
+      "abstain_if_empty": true
+    },
+    {
+      "dimension_id": "monetization_wallets",
+      "name": "3. Monetization & Cashout Trail",
+      "description": "BTC/ETH/TRON wallets or underground shop links.",
+      "entity_types": ["crypto_wallet"],
+      "keyword_hints": ["btc", "eth", "wallet", "ransom", "cashout"],
+      "weight": 1.0,
+      "required": false,
+      "abstain_if_empty": true
+    }
+  ],
+  "decision_rules": [
+    "If dimension 2 has no confirmed payload or exfiltration channel, classify as pure credential phishing (abstain on malware family).",
+    "Never report Cloudflare edge IPs as origin C2; require Pivot Hygiene clearance."
+  ]
+}

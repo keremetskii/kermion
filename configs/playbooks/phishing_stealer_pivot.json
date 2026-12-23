@@ -1,0 +1,20 @@
+{
+  "playbook_id": "phishing_stealer_pivot",
+  "name": "Automated Phishing & Infostealer Infrastructure Pivot",
+  "description": "Unwraps CDN-masked phishing domains, pivots to clean origin C2s & internal vendor MCPs, evaluates Diamond Model + custom org framework, and compiles a zero-slop campaign report + STIX/Sigma/YARA-X.",
+  "objective": "Uncover origin infrastructure behind phishing domain, link exfil artifacts, evaluate competing hypotheses, and produce verified report + detections.",
+  "default_tlp": "GREEN",
+  "default_pap": "PASSIVE_ONLY",
+  "max_hops": 2,
+  "max_intents": 25,
+  "allowed_connectors": [],
+  "frameworks": ["diamond_model", "pyramid_of_pain", "cyber_kill_chain"],
+  "report_profile": "campaign_attribution",
+  "export_stix": true,
+  "export_navigator": true,
+  "export_detections": true,
+  "analyst_hints": [
+    "Intercept Cloudflare/Fastly edge IPs via Pivot Hygiene and pivot via SPF/CT SAN origin leaks.",
+    "Check Silent Overlaps for reused Telegram bot tokens or dedicated origin IPs."
+  ]
+}

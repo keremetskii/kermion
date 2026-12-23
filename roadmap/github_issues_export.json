@@ -1,0 +1,182 @@
+[
+  {
+    "title": "[CF-013] JA4+ Suite (JA4/JA4S/JA4X/JA4H/JA4T), JARM, HASSH & SSH Host Key clustering",
+    "labels": [
+      "v0.5",
+      "P2",
+      "E02",
+      "planned"
+    ],
+    "body": "**Epic:** E02 — Pivot Hygiene & Infrastructure Hunting\n**Phase:** v0.5\n**Priority:** P2\n**Data Mode:** BYOK\n**Target Module:** `src/kermion/pivots/fingerprints.py`\n"
+  },
+  {
+    "title": "[CF-014] C2 / Stealer Panel / AiTM (Evilginx/Tycoon2FA/Salty2FA) / ClickFix / ORB / LOTS fingerprinting profiles",
+    "labels": [
+      "v0.5",
+      "P1",
+      "E02",
+      "planned"
+    ],
+    "body": "**Epic:** E02 — Pivot Hygiene & Infrastructure Hunting\n**Phase:** v0.5\n**Priority:** P1\n**Data Mode:** Keyless+BYOK\n**Target Module:** `configs/fingerprints/`\n"
+  },
+  {
+    "title": "[CF-015] Lookalike / Typosquat / Homoglyph Brand Hunting (dnstwist + CertStream + screenshot pHash)",
+    "labels": [
+      "v0.5",
+      "P2",
+      "E02",
+      "idea"
+    ],
+    "body": "**Epic:** E02 — Pivot Hygiene & Infrastructure Hunting\n**Phase:** v0.5\n**Priority:** P2\n**Data Mode:** Keyless+BYOK\n**Target Module:** `src/kermion/pivots/brand_hunt.py`\n"
+  },
+  {
+    "title": "[CF-016] Open Directory (Index of /) staging payload harvester via HITL Active Gate",
+    "labels": [
+      "v0.5",
+      "P3",
+      "E02",
+      "idea"
+    ],
+    "body": "**Epic:** E02 — Pivot Hygiene & Infrastructure Hunting\n**Phase:** v0.5\n**Priority:** P3\n**Data Mode:** HITL Active\n**Target Module:** `src/kermion/pivots/open_dir.py`\n"
+  },
+  {
+    "title": "[CF-021] Isolated Docker Egress Proxy (default-deny RFC1918/metadata + optional Tor egress for HITL active steps)",
+    "labels": [
+      "v0.5",
+      "P1",
+      "E03",
+      "planned"
+    ],
+    "body": "**Epic:** E03 — OPSEC, TLP 2.0, Prompt-Injection & Audit Ledger\n**Phase:** v0.5\n**Priority:** P1\n**Data Mode:** Local\n**Target Module:** `docker/egress/`\n"
+  },
+  {
+    "title": "[CF-040] Community Playbook Pack (ransomware-triage, iab-chatter-verify, stealer-log-itdr, vendor-breach-check)",
+    "labels": [
+      "v0.5",
+      "P2",
+      "E07",
+      "planned"
+    ],
+    "body": "**Epic:** E07 — Automated Investigation Playbooks\n**Phase:** v0.5\n**Priority:** P2\n**Data Mode:** Keyless+BYOK\n**Target Module:** `configs/playbooks/`\n"
+  },
+  {
+    "title": "[CF-045] Sandbox & Malware Config Bridge (CAPEv2, ANY.RUN, Triage, MACO, PDB/.NET TypeLib/Go BuildID/LNK metadata)",
+    "labels": [
+      "v0.5",
+      "P1",
+      "E08",
+      "planned"
+    ],
+    "body": "**Epic:** E08 — Malware Triage, Cybercrime, VTI & Org Digital Twin\n**Phase:** v0.5\n**Priority:** P1\n**Data Mode:** Local/BYOK\n**Target Module:** `src/kermion/malware/`\n"
+  },
+  {
+    "title": "[CF-047] Agentic RE Bridge (FLARE capa + FLOSS + GhidraMCP automated config decryption)",
+    "labels": [
+      "v1.0",
+      "P2",
+      "E08",
+      "idea"
+    ],
+    "body": "**Epic:** E08 — Malware Triage, Cybercrime, VTI & Org Digital Twin\n**Phase:** v1.0\n**Priority:** P2\n**Data Mode:** Local+MCP\n**Target Module:** `src/kermion/malware/re_bridge.py`\n"
+  },
+  {
+    "title": "[CF-048] Patch-Diff N-Day Analyzer + Crypto Ransom Wallet Clustering (BTC/ETH/TRON) + Fake Mobile App Monitor",
+    "labels": [
+      "v1.0",
+      "P3",
+      "E08",
+      "idea"
+    ],
+    "body": "**Epic:** E08 — Malware Triage, Cybercrime, VTI & Org Digital Twin\n**Phase:** v1.0\n**Priority:** P3\n**Data Mode:** Keyless+Local\n**Target Module:** `src/kermion/advanced/`\n"
+  },
+  {
+    "title": "[CF-058] Temporal Graph Replay (bi-temporal time-slider cinema of adversary infra spin-up & rotation)",
+    "labels": [
+      "v0.5",
+      "P2",
+      "E10",
+      "planned"
+    ],
+    "body": "**Epic:** E10 — Web Console UX, Watchtower IOFA & Ecosystem Sync\n**Phase:** v0.5\n**Priority:** P2\n**Data Mode:** Local\n**Target Module:** `web/components/timeline/`\n"
+  },
+  {
+    "title": "[CF-059] Bidirectional Ecosystem Sync (OpenCTI CE, MISP w/ Warninglist safety, DFIR-IRIS/TheHive, Detection-as-Code GitHub PRs)",
+    "labels": [
+      "v0.5",
+      "P2",
+      "E10",
+      "planned"
+    ],
+    "body": "**Epic:** E10 — Web Console UX, Watchtower IOFA & Ecosystem Sync\n**Phase:** v0.5\n**Priority:** P2\n**Data Mode:** BYOK\n**Target Module:** `src/kermion/integrations/`\n"
+  },
+  {
+    "title": "[CF-061] [Research + Pack] DFIR & Incident Response Pack (Host/Identity/Network blast-radius graph, EVTX/Hayabusa/Plaso/Velociraptor/OpenRelik timeline, PICERL & NIST 800-61r3 playbooks, breach notification briefs)",
+    "labels": [
+      "v1.0",
+      "P1",
+      "E11",
+      "idea"
+    ],
+    "body": "**Epic:** E11 — Full Blue Team Expansion (All Defensive Security Disciplines — 2027+ Vision)\n**Phase:** v1.0\n**Priority:** P1\n**Data Mode:** Local+MCP\n**Target Module:** `packs/dfir_ir/`\n"
+  },
+  {
+    "title": "[CF-062] [Research + Pack] SOC Alert Triage & Machine-Speed Investigation Pack (autonomous Tier-1/2 enrichment, FP suppression w/ SHA-256 receipts, HITL escalation & containment approval gates)",
+    "labels": [
+      "v1.0",
+      "P1",
+      "E11",
+      "idea"
+    ],
+    "body": "**Epic:** E11 — Full Blue Team Expansion (All Defensive Security Disciplines — 2027+ Vision)\n**Phase:** v1.0\n**Priority:** P1\n**Data Mode:** Internal MCP\n**Target Module:** `packs/soc_triage/`\n"
+  },
+  {
+    "title": "[CF-064] [Research + Pack] Cloud & Identity CDR/ITDR Pack (AWS CloudTrail / Entra ID / GCP / K8s attack-path & privilege-escalation triage, session-cookie hijack correlation, decoy IAM credentials)",
+    "labels": [
+      "v1.0",
+      "P1",
+      "E11",
+      "idea"
+    ],
+    "body": "**Epic:** E11 — Full Blue Team Expansion (All Defensive Security Disciplines — 2027+ Vision)\n**Phase:** v1.0\n**Priority:** P1\n**Data Mode:** Internal MCP\n**Target Module:** `packs/cloud_itdr/`\n"
+  },
+  {
+    "title": "[CF-065] [Research + Pack] Vulnerability Management, CTEM & AppSec Pack (reachability + KEV/EPSS/SSVC prioritization, PR/SBOM supply-chain triage, developer-ready remediation tickets against AI pentesters)",
+    "labels": [
+      "v1.0",
+      "P2",
+      "E11",
+      "idea"
+    ],
+    "body": "**Epic:** E11 — Full Blue Team Expansion (All Defensive Security Disciplines — 2027+ Vision)\n**Phase:** v1.0\n**Priority:** P2\n**Data Mode:** Keyless+MCP\n**Target Module:** `packs/vm_appsec/`\n"
+  },
+  {
+    "title": "[CF-066] [Research + Pack] Purple Team & Continuous Control Validation Pack (auto-convert advisories & incidents into Atomic Red Team / Stratus / Caldera / OpenAEV validation campaigns)",
+    "labels": [
+      "v1.0",
+      "P2",
+      "E11",
+      "idea"
+    ],
+    "body": "**Epic:** E11 — Full Blue Team Expansion (All Defensive Security Disciplines — 2027+ Vision)\n**Phase:** v1.0\n**Priority:** P2\n**Data Mode:** Local\n**Target Module:** `packs/purple_team/`\n"
+  },
+  {
+    "title": "[CF-067] [Research + Pack] GRC, TPRM & Regulatory Evidence Pack (NIS2 24h/72h, GDPR 72h, DORA, SOC2 defensible incident dossiers compiled from hash-chained audit ledger + vendor breach tracking)",
+    "labels": [
+      "v1.0",
+      "P2",
+      "E11",
+      "idea"
+    ],
+    "body": "**Epic:** E11 — Full Blue Team Expansion (All Defensive Security Disciplines — 2027+ Vision)\n**Phase:** v1.0\n**Priority:** P2\n**Data Mode:** Local\n**Target Module:** `packs/grc_compliance/`\n"
+  },
+  {
+    "title": "[CF-068] Open-Source Community Domain-Expert Contribution & Validation Guide (RFCs, sample datasets & eval suites so DFIR/SOC/Cloud practitioners co-author and validate packs)",
+    "labels": [
+      "v1.0",
+      "P2",
+      "E11",
+      "idea"
+    ],
+    "body": "**Epic:** E11 — Full Blue Team Expansion (All Defensive Security Disciplines — 2027+ Vision)\n**Phase:** v1.0\n**Priority:** P2\n**Data Mode:** Community\n**Target Module:** `docs/CONTRIBUTING_PACKS.md`\n"
+  }
+]

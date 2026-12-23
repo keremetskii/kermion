@@ -1,0 +1,186 @@
+-- =============================================================================
+-- Kermion Dual-Graph CTI Schema — PostgreSQL 16 (Single-DB Architecture)
+-- Inspired by ARTEX Dual-Graph (Asset + Exploration + Anchors) adapted for
+-- STIX 2.1 bi-temporal CTI, immutable SHA-256 receipts, ACH, Pivot Hygiene,
+-- and a tamper-evident hash-chained audit ledger.
+-- =============================================================================
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- -----------------------------------------------------------------------------
+-- 1. THREAT REALITY GRAPH (Global, Deterministically Deduplicated World State)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS entities (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    entity_type         TEXT NOT NULL,          -- ip, domain, url, sha256, asn, cert, cve, telegram_bot, attack_pattern, campaign, intrusion_set
+    canonical_value     TEXT NOT NULL,          -- backend-normalized unique key (lowercased domain, canonical IP, uppercase CVE)
+    display_label       TEXT NOT NULL,
+    stix_id             TEXT,                   -- deterministic STIX 2.1 identifier if applicable
+    tlp_level           TEXT NOT NULL DEFAULT 'CLEAR',
+    pivot_quality_score SMALLINT DEFAULT 100 CHECK (pivot_quality_score BETWEEN 0 AND 100),
+    hygiene_status      TEXT NOT NULL DEFAULT 'allow', -- allow, reroute, block
+    hygiene_reason      TEXT,
+    attributes          JSONB NOT NULL DEFAULT '{}'::jsonb,
+    valid_from          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    valid_to            TIMESTAMPTZ,
+    first_observed_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_observed_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (entity_type, canonical_value)
+);
+
+CREATE INDEX IF NOT EXISTS idx_entities_type ON entities (entity_type);
+CREATE INDEX IF NOT EXISTS idx_entities_attrs_gin ON entities USING GIN (attributes);
+
+CREATE TABLE IF NOT EXISTS relationships (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source_entity_id    UUID NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    target_entity_id    UUID NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    rel_type            TEXT NOT NULL,          -- resolves_to, uses_cert, hosted_on_asn, communicates_with, exploits, possible_alias_of, etc.
+    confidence          SMALLINT NOT NULL DEFAULT 50 CHECK (confidence BETWEEN 0 AND 100),
+    admiralty_grade     TEXT NOT NULL DEFAULT 'F6',
+    evidence_receipt_id UUID,                   -- mandatory provenance anchor ("No Receipt, No Claim")
+    campaign_note       TEXT,                   -- preserves campaign-specific procedure nuance on dedup
+    attributes          JSONB NOT NULL DEFAULT '{}'::jsonb,
+    valid_from          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    valid_to            TIMESTAMPTZ,
+    observed_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (source_entity_id, target_entity_id, rel_type, evidence_receipt_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_rel_source ON relationships (source_entity_id);
+CREATE INDEX IF NOT EXISTS idx_rel_target ON relationships (target_entity_id);
+
+-- -----------------------------------------------------------------------------
+-- 2. IMMUTABLE EVIDENCE RECEIPTS ("No Receipt, No Claim" + Anti-Circular Lineage)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS evidence_receipts (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    investigation_id    UUID NOT NULL,
+    source_name         TEXT NOT NULL,          -- e.g., shodan_internetdb, crt_sh, rdap, ripestat, local_report
+    source_reliability  CHAR(1) NOT NULL DEFAULT 'F' CHECK (source_reliability IN ('A','B','C','D','E','F')),
+    root_origin_id      TEXT NOT NULL,          -- canonical root origin key to collapse circular reporting
+    query_ref           TEXT NOT NULL,          -- exact endpoint/file/query executed
+    content_sha256      TEXT NOT NULL,          -- SHA-256 digest of exact raw payload
+    tlp_level           TEXT NOT NULL DEFAULT 'CLEAR',
+    tainted_untrusted   BOOLEAN NOT NULL DEFAULT FALSE, -- CaMeL taint flag for hostile external text
+    prompt_injection_hit BOOLEAN NOT NULL DEFAULT FALSE,
+    raw_payload         JSONB NOT NULL,
+    collected_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_receipts_inv ON evidence_receipts (investigation_id);
+CREATE INDEX IF NOT EXISTS idx_receipts_sha ON evidence_receipts (content_sha256);
+CREATE INDEX IF NOT EXISTS idx_receipts_root ON evidence_receipts (root_origin_id);
+
+-- -----------------------------------------------------------------------------
+-- 3. EXPLORATION GRAPH (Per-Investigation Cognitive Lineage + Active-SLAM)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS investigations (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    title               TEXT NOT NULL,
+    objective           TEXT NOT NULL,
+    seed_type           TEXT NOT NULL,
+    seed_value          TEXT NOT NULL,
+    tlp_level           TEXT NOT NULL DEFAULT 'CLEAR',
+    pap_mode            TEXT NOT NULL DEFAULT 'PASSIVE_ONLY',
+    status              TEXT NOT NULL DEFAULT 'running', -- running, paused, completed, budget_exhausted
+    max_hops            SMALLINT NOT NULL DEFAULT 2,
+    max_intents         INTEGER NOT NULL DEFAULT 40,
+    intents_executed    INTEGER NOT NULL DEFAULT 0,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS exploration_nodes (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    investigation_id    UUID NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    node_type           TEXT NOT NULL,          -- goal, intent, fact, claim, hypothesis, hint, constraint, hygiene_block
+    status              TEXT NOT NULL DEFAULT 'pending', -- pending, running, completed, blocked, skipped
+    priority            SMALLINT NOT NULL DEFAULT 50,
+    hop_depth           SMALLINT NOT NULL DEFAULT 0,
+    title               TEXT NOT NULL,
+    content             JSONB NOT NULL DEFAULT '{}'::jsonb,
+    admiralty_grade     TEXT,
+    icd203_likelihood   TEXT,
+    analytic_confidence TEXT,
+    evidence_receipt_id UUID REFERENCES evidence_receipts(id),
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_exp_nodes_inv_status ON exploration_nodes (investigation_id, node_type, status);
+
+CREATE TABLE IF NOT EXISTS exploration_edges (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    investigation_id    UUID NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    from_node_id        UUID NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    to_node_id          UUID NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    edge_type           TEXT NOT NULL,          -- derived_from, yields, spawns, corroborates, contradicts, pivots_to, mitigates
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Anchors bridging Exploration Graph <-> Threat Reality Graph (enables Active-SLAM coverage & Silent Overlaps)
+CREATE TABLE IF NOT EXISTS investigation_anchors (
+    investigation_id    UUID NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    exploration_node_id UUID NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    entity_id           UUID NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    explored_connectors JSONB NOT NULL DEFAULT '[]'::jsonb,
+    anchored_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (exploration_node_id, entity_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_anchors_entity ON investigation_anchors (entity_id, investigation_id);
+
+-- -----------------------------------------------------------------------------
+-- 4. ANALYSIS OF COMPETING HYPOTHESES (ACH)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS ach_hypotheses (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    investigation_id    UUID NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    code                TEXT NOT NULL,          -- H1, H2, H3, H4
+    statement           TEXT NOT NULL,
+    is_devils_advocate  BOOLEAN NOT NULL DEFAULT FALSE,
+    inconsistency_score DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (investigation_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS ach_matrix (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    investigation_id    UUID NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    hypothesis_id       UUID NOT NULL REFERENCES ach_hypotheses(id) ON DELETE CASCADE,
+    evidence_label      TEXT NOT NULL,
+    evidence_receipt_id UUID REFERENCES evidence_receipts(id),
+    rating              TEXT NOT NULL CHECK (rating IN ('CC','C','N','I','II','ABSENT_I')),
+    admiralty_grade     TEXT NOT NULL DEFAULT 'C3',
+    rationale           TEXT,
+    UNIQUE (hypothesis_id, evidence_label)
+);
+
+-- -----------------------------------------------------------------------------
+-- 5. PIVOT HYGIENE CIDR TABLE (Fast PostgreSQL inet/cidr GiST lookups)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS pivot_hygiene_cidrs (
+    id                  BIGSERIAL PRIMARY KEY,
+    network             CIDR NOT NULL UNIQUE,
+    category            TEXT NOT NULL,          -- cdn_cloudflare, cdn_fastly, cloud_aws, sinkhole, private_rfc1918, metadata, spamhaus_drop
+    action              TEXT NOT NULL,          -- block, reroute, flag_malicious
+    source_list         TEXT NOT NULL,
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_hygiene_cidr_gist ON pivot_hygiene_cidrs USING GIST (network inet_ops);
+
+-- -----------------------------------------------------------------------------
+-- 6. CRYPTOGRAPHIC TAMPER-EVIDENT AUDIT LEDGER (Append-Only Hash Chain)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS audit_ledger (
+    seq                 BIGSERIAL PRIMARY KEY,
+    investigation_id    UUID,
+    event_type          TEXT NOT NULL,
+    actor               TEXT NOT NULL,          -- planner, worker:<name>, policy_gate, analyst_hitl, exporter
+    payload             JSONB NOT NULL,
+    prev_hash           TEXT NOT NULL,
+    entry_hash          TEXT NOT NULL UNIQUE,
+    recorded_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
