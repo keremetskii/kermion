@@ -1,6 +1,6 @@
 # Kermion Product Research & Strategic Roadmap (`v0.4.0 → v1.0.0`)
 
-**Updated:** 2026-12-23 · **Baseline Release:** `v0.3.3` (`29` MCP tools, `118/118` tests, 6 eval tracks `A–F`)  
+**Updated:** 2026-12-23 · **Baseline Release:** `v0.4.0` (`32` MCP tools · `11`-tool Sidecar, `123/123` tests, 6 eval tracks `A–F`, Involuntary MCP Proxy & Hooks)  
 **Product Thesis:** Enterprise and vendor CTI analysts already own Frontier LLM subscriptions (**Claude Code Enterprise**, **Gemini CLI**, **Cursor**) and internal/commercial MCP servers (**GTIG/VirusTotal Enterprise**, **Splunk/BigQuery/Sentinel SIEM**, **CrowdStrike/Defender EDR**, **OpenCTI**, **MISP**). Kermion is **not** another noisy SIEM or fragile free-OSINT scraper—it is the **semi-autonomous cognitive investigation kernel & mandatory security sidecar** layered *on top* of the analyst's existing LLM + MCP stack.
 
 ---
@@ -26,7 +26,7 @@ Synthesized from the **SANS CTI Surveys (2025–2026)**, vendor CTI tracking wor
 
 Each goal maps directly to one or more practitioner pain points above and keeps Kermion **strictly complementary** to an analyst's existing LLM subscription and commercial MCP stack.
 
-### Goal 1 (`v0.4.0` · Sprints 16–17): Zero-Friction Involuntary Sidecar & Anti-Bloat Architecture
+### Goal 1 (`v0.4.0` · Sprint 16 — COMPLETED): Zero-Friction Involuntary Sidecar & Anti-Bloat Architecture
 *Solves **P1 (MCP Tool Overload / Context Bloat)**, **P2 (Advisory Guardrails)**, **P3 (Session/Shift Loss)**, and **P8 (Day-1 Onboarding)**.*
 
 1. **`CF-081` — Transparent MCP Security & Compaction Proxy (`kermion mcp-proxy`) + Native Host Hooks:**
@@ -43,7 +43,29 @@ Each goal maps directly to one or more practitioner pain points above and keeps 
 
 ---
 
-### Goal 2 (`v0.5.0` · Sprints 18–19): Operational IOC Decay, Live TIP Bridge & Detection-as-Code Handoff
+### Goal 2A (`v0.5.0` · Sprint 17 — ACTIVE): Universal Telemetry Ingestion Engine & Class-Level Tradecraft Playbooks
+*Core Principle: Threat intelligence is only as strong as the telemetry it can ingest. Instead of 30 brittle bespoke parsers or 80 fast-rotting per-family blog essays, Kermion pairs an out-of-core DuckDB SQL triage engine + 6 canonical industry-standard adapters with evergreen Class-Level Investigation Playbooks and a freshness-tracked MACO Malware Family Registry.*
+
+1. **`CF-096` — Out-of-Core DuckDB Universal Telemetry Triage (`inspect_telemetry_dump` + read-only `query_telemetry_dump`):**
+   - Inspect schemas and execute strictly read-only SQL aggregations over arbitrarily large `.jsonl`, `.ndjson`, `.json`, `.csv`, `.tsv`, `.parquet`, `.sqlite`, and `.gz` dumps (Splunk/Sentinel/BigQuery/SQL exports) without blowing RAM or LLM context—with optional one-call ingestion of top anomalies into Dual-Graph as SHA-256 receipts.
+2. **`CF-097` — 6 Canonical Auto-Detecting Security Telemetry Adapters (`src/kermion/telemetry/universal_ingest.py`):**
+   - Auto-detects format by content/schema and normalizes into Kermion Dual-Graph entities, relationships, facts, and SHA-256 receipts across:
+     1. **Endpoint (`Sysmon / EVTX / OCSF 1007 / ECS JSONL`):** process lineage, encoded PowerShell/LOLBins/ClickFix execution, credential access, outbound C2 sockets.
+     2. **Network (`Zeek conn/dns/ssl/http + Suricata EVE JSON / OCSF 4001/4003/2004`):** JA3/JA4/SNI/TLS certs, high-entropy DGA/NXDOMAIN DNS, IDS alerts.
+     3. **Cloud & Identity (`AWS CloudTrail / GCP Audit / M365 Entra ID / OCSF 3001/6003`):** IAM escalation, IMDS SSRF, unauthorized security-group changes, OAuth consent abuse.
+     4. **Malware Configs & Sandboxes (`CCCS MACO` + `CAPEv2 / Triage / ANY.RUN` JSON):** `family`, `campaign_id`, `mutex`, `http`/`tcp` C2s, `encryption` keys, `inject_exe`, Telegram/Discord/on-chain C2 markers.
+     5. **Phishing Email (`.eml` / MIME RFC 5322):** full `Received` hop chain, SPF/DKIM/DMARC auth headers, Reply-To spoofing, ClickFix/FakeCAPTCHA lure detection, attachment SHA-256.
+     6. **TIP Interchange (`STIX 2.1 Bundle` + `MISP Event JSON`):** lossless Dual-Graph ingestion with TLP & Admiralty mapping.
+3. **`CF-098` — Evergreen Class-Level Investigation Playbooks (`src/kermion/tradecraft.py`):**
+   - Structured, machine-executable CTI tradecraft playbooks (decision trees, required telemetry schemas, high-signal pivot hierarchy, trap warnings, falsification checklists, starter ACH hypotheses, expected detections) starting with the 4 highest-demand classes: **`infostealer_ecosystem`**, **`rat_and_c2_frameworks`**, **`aitm_identity_phishing`**, and **`edge_appliance_nday_apt`** (expanding to Ransomware/IAB, Supply-Chain, Cloud/SaaS, and Frontier AI in `v0.5.5`).
+4. **`CF-099` — Living Malware Family & MACO Config Registry (`src/kermion/playbooks_data/malware_registry.json`):**
+   - Data-driven 2024–2026 family profiles (LummaC2 post-May-2025 takedown, Vidar 2.0 pure-C AppBound bypass, Stealc, Rhadamanthys, ACR/Amatera EtherHiding on-chain C2, RedLine/Meta, AsyncRAT, Remcos, Cobalt Strike watermarks, Sliver, Havoc, Evilginx3, Tycoon2FA) with mandatory `last_verified_utc` freshness gates (`STALE_INTEL_WARNING` when >180 days old!).
+
+**Exit Criteria (`v0.5.0`):** Every adapter validated on realistic open-source schema fixtures (OTRF Mordor Sysmon, Zeek/Suricata EVE, Stratus CloudTrail, CCCS MACO configs, RFC 5322 `.eml`, MISP/STIX); read-only SQL guard blocks 100% of write/exfil SQL keywords (`COPY`, `ATTACH`, `LOAD`, `DROP`, `INSERT`); all 4 class playbooks + 13 malware families exposed over MCP + CLI.
+
+---
+
+### Goal 2B (`v0.5.5` · Sprint 18): Operational IOC Decay, Live TIP Bridge & Detection-as-Code Handoff
 *Solves **P4 (IOC Staleness, Ghost SIEM Alerts & OpenCTI/MISP Fragmentation)**.*
 
 1. **`CF-084` — Deterministic IOC Decay, Aging & Sighting Engine (`src/kermion/decay.py`):**

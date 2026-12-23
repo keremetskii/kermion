@@ -1,6 +1,6 @@
 {
   "project": "Kermion (ARTEX for CTI)",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "updated_at": "2026-12-23",
   "epics": [
     {
@@ -899,17 +899,57 @@
       "id": "CF-084",
       "epic": "E02",
       "title": "Deterministic IOC Decay, Aging & Sighting Engine (type-specific half-lives, valid_until TTL, positive sighting refresh, FP instant revocation & decay-filtered SIEM watchlist export)",
-      "phase": "v0.5",
+      "phase": "v0.5.5",
       "status": "next_up",
       "priority": "P0",
       "data_mode": "Local",
       "module": "src/kermion/decay.py"
     },
     {
+      "id": "CF-096",
+      "epic": "E12",
+      "title": "Out-of-Core DuckDB Universal Telemetry Dump Inspector & Read-Only SQL Triage (JSONL/CSV/TSV/Parquet/SQLite/.gz -> schema inspection, safe read-only SQL & SHA-256 Dual-Graph ingestion)",
+      "phase": "v0.5",
+      "status": "done",
+      "priority": "P0",
+      "data_mode": "Local/Telemetry",
+      "module": "src/kermion/telemetry/universal_ingest.py"
+    },
+    {
+      "id": "CF-097",
+      "epic": "E08",
+      "title": "6 Canonical Auto-Detecting Security Telemetry Adapters (Sysmon/EVTX/OCSF, Zeek/Suricata EVE, CloudTrail/Entra ID, CCCS MACO + CAPE/Triage Malware Configs, RFC 5322 .eml Phishing, STIX/MISP)",
+      "phase": "v0.5",
+      "status": "done",
+      "priority": "P0",
+      "data_mode": "Local/Telemetry",
+      "module": "src/kermion/telemetry/universal_ingest.py"
+    },
+    {
+      "id": "CF-098",
+      "epic": "E07",
+      "title": "Evergreen Class-Level CTI Investigation Playbooks (Infostealers, RAT/C2, AiTM Identity Phishing, Edge-Appliance N-Day/APT — decision trees, pivot hierarchies, traps, falsification checklists & ACH starters)",
+      "phase": "v0.5",
+      "status": "done",
+      "priority": "P0",
+      "data_mode": "Local",
+      "module": "src/kermion/tradecraft.py"
+    },
+    {
+      "id": "CF-099",
+      "epic": "E08",
+      "title": "Living Malware Family & MACO Config Registry (LummaC2, Vidar 2.0, Stealc, Rhadamanthys, ACR/Amatera EtherHiding, RedLine, AsyncRAT, Remcos, Cobalt Strike, Sliver, Havoc, Evilginx3, Tycoon2FA) with 180-day freshness guard",
+      "phase": "v0.5",
+      "status": "done",
+      "priority": "P0",
+      "data_mode": "Local",
+      "module": "src/kermion/tradecraft_data/malware_registry.json"
+    },
+    {
       "id": "CF-085",
       "epic": "E10",
       "title": "Bidirectional OpenCTI (STIX 2.1 / GraphQL) & MISP (Event/Attribute + Warninglist) Bridge with decay scores and SHA-256 receipts",
-      "phase": "v0.5",
+      "phase": "v0.5.5",
       "status": "planned",
       "priority": "P1",
       "data_mode": "Internal/BYOK",
@@ -919,7 +959,7 @@
       "id": "CF-086",
       "epic": "E09",
       "title": "1-Call Detection-as-Code & Hunting PR Packager in Sidecar MCP (validated Sigma v2 + YARA-X goodware FP gate + KQL/SPL + PEAK Hunt Cards)",
-      "phase": "v0.5",
+      "phase": "v0.5.5",
       "status": "planned",
       "priority": "P1",
       "data_mode": "Local",

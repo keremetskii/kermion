@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kermion"
-version = "0.4.0"
+version = "0.5.0"
 description = "Order out of Chaos — Autonomous, evidence-backed Dual-Graph Threat Intelligence & Frontier AI Defense framework"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -63,7 +63,7 @@ kermion = "kermion.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-kermion = ["web/templates/*.html", "knowledge/data/*.json", "pivots/data/*.json"]
+kermion = ["web/templates/*.html", "knowledge/data/*.json", "pivots/data/*.json", "tradecraft_data/*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

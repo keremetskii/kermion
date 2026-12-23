@@ -2,6 +2,24 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.5.0] - 2026-12-23
+
+**Universal Telemetry Ingestion Engine & Class-Level Tradecraft Playbooks Release (`Goal 2A`).** Gives Kermion the ability to ingest and triage arbitrarily large raw security dumps out-of-core without overflowing LLM context windows, paired with evergreen threat-class investigative methodology and a freshness-tracked 2024–2026 MACO malware family registry.
+
+### Added
+- **Out-of-Core DuckDB Universal Telemetry Triage & Read-Only SQL Firewall (`src/kermion/telemetry/universal_ingest.py`, `CF-096`):**
+  - `validate_readonly_sql()` strictly allows only single-statement `SELECT`/`WITH`/`DESCRIBE`/`SUMMARIZE` queries against the bound `telemetry` relation while blocking write DDL/DML, `COPY`, `ATTACH`, `LOAD`, `INSTALL`, `EXPORT`, `PRAGMA`, `READ_TEXT`, `HTTPFS`, and stacked `;` statements.
+  - `UniversalTelemetryEngine` supports `inspect_dump()` (schema, row count, bounded sample) and `query_dump()` over arbitrarily large `Parquet`, `JSONL`/`NDJSON`, `JSON`, `CSV`, `TSV`, `SQLite`, and `.gz` dumps with hard row/byte ceilings.
+- **6 Canonical Auto-Detecting Security Telemetry Adapters (`src/kermion/telemetry/universal_ingest.py`, `CF-097`):**
+  - Auto-detects and normalizes `sysmon_evtx_ocsf` (Windows Sysmon / EVTX / OCSF), `zeek_suricata_eve` (Suricata EVE JSON + Zeek JSON & `#fields` TSV logs), `cloud_identity_audit` (AWS CloudTrail / GCP / Entra ID), `maco_sandbox_config` (CCCS MACO + CAPEv2/Triage configs incl. EtherHiding `0x...` smart-contract C2), `email_phishing_eml` (RFC 5322 headers, auth checks, Reply-To spoofing, ClickFix lures, attachment SHA-256), and `tip_stix_misp` (STIX 2.1 bundles + MISP Event JSON).
+  - `ingest_telemetry_file()` routes normalized records directly through `SidecarKernel.record_evidence()`—minting immutable SHA-256 receipts, running Stage-1 ML prompt-injection quarantine, and automatically registering extracted internal victim hostnames and emails into persistent Bell-LaPadula `tlp_sensitive_values`.
+- **Evergreen Class-Level Investigation Playbooks & Living 2024–2026 MACO Registry (`src/kermion/tradecraft.py`, `src/kermion/tradecraft_data/malware_registry.json`, `CF-098`, `CF-099`):**
+  - Ships 4 evergreen class playbooks (`infostealer_ecosystem`, `rat_and_c2_frameworks`, `aitm_identity_phishing`, `edge_appliance_nday_apt`) with decision trees, ordered pivot hierarchies, explicit pivot traps, falsification checklists, ACH starter hypotheses, and DuckDB triage templates.
+  - Ships a data-driven 13-family 2024–2026 MACO registry (`LummaC2` post-May-2025 takedown, `Vidar 2.0` Sept 2026 pure-C AppBound bypass, `Stealc`, `Rhadamanthys`, `ACR / Amatera` EtherHiding BSC contracts, `RedLine/Meta`, `AsyncRAT`, `Remcos`, `Cobalt Strike`, `Sliver`, `Havoc`, `Evilginx3`, `Tycoon2FA`) with automatic 180-day `STALE_INTEL_WARNING` freshness gating.
+- **MCP v2 Tools (`37` Total, Still `11` Lean in `--toolset sidecar`) & CLI (`src/kermion/mcp_server.py`, `cli.py`):**
+  - Added `inspect_telemetry_dump`, `query_telemetry_dump`, `ingest_telemetry_file`, `get_investigation_playbook`, and `lookup_malware_family` (immediately discoverable via BM25 `discover_kermion_tools` without inflating Turn-0 sidecar schemas) plus `kermion ingest-telemetry`, `kermion query-telemetry`, and `kermion tradecraft`.
+- **Unit & Integration Test Suite (`tests/test_universal_telemetry_and_tradecraft.py`):** Verifies read-only SQL firewall bypass blocks, DuckDB gzipped JSONL/CSV/SQLite triage, all 6 canonical adapters + Bell-LaPadula victim protection, all 4 playbooks, 13 malware profiles, 180-day stale-intel warnings, and MCP/BM25 integration.
+
 ## [0.4.0] - 2026-12-23
 
 **Zero-Friction Involuntary Sidecar, Payload Compaction Proxy & Cross-Session Continuity Release (`Goal 1`).** Upgrades Kermion from advisory sidecar tools into involuntary code-level MCP enforcement that even a prompt-injected host LLM cannot bypass, while cutting MCP context bloat and eliminating cross-chat investigation amnesia.

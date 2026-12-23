@@ -1,6 +1,6 @@
 ---
 name: kermion-cti-analyst
-description: Bring-Your-Own-MCP Sidecar cognitive investigation engine, Bell-LaPadula cross-MCP egress guard, non-monotonic belief revision, passive CTI triage, AI abuse SQL hunting, multi-turn misuse trajectory detection, and MCP/agent trace forensics powered by Kermion MCP (29 tools, Zero-LLM-Key mode).
+description: Bring-Your-Own-MCP Sidecar cognitive investigation engine, involuntary Bell-LaPadula proxy/hooks, out-of-core DuckDB universal telemetry triage (6 canonical adapters), evergreen class tradecraft playbooks + living MACO registry, non-monotonic belief revision, passive CTI triage, AI abuse SQL hunting, multi-turn misuse trajectory detection, and MCP/agent trace forensics powered by Kermion MCP (37 tools, 11-tool lean sidecar + BM25 discovery, Zero-LLM-Key mode).
 ---
 
 # Kermion CTI Analyst Workflow Skill
@@ -31,3 +31,8 @@ Use this skill whenever the user runs a CTI investigation alongside commercial/i
 ### 4. Frontier AI Abuse SQL Hunting (`hunt_ai_abuse`) & Agent Trace Forensics (`audit_agent_trace`)
 1. Call `hunt_ai_telemetry_parquet(parquet_path=..., run_recursive_pivot=true)` to hunt Model Distillation, Jailbreak Fuzzing, Cyber-Ops Misuse, and Hijacked API Keys (+ 2-hop sleeper pivots) mapped to MITRE ATLAS.
 2. Call `scan_agent_trace(trace_path=...)` to audit MCP/agent traces against MITRE ATLAS & DeepMind Frontier Safety Framework (FSF).
+
+### 5. Universal Telemetry Dump Triage & Class Tradecraft Playbooks
+1. For large raw dumps (`JSONL`/`CSV`/`TSV`/`Parquet`/`SQLite`/`.gz`), call `inspect_telemetry_dump` and run bounded read-only SQL via `query_telemetry_dump` before pulling findings into LLM context.
+2. For Sysmon/EVTX/OCSF, Zeek/Suricata EVE, CloudTrail/Entra ID, CCCS MACO/CAPE/Triage configs, `.eml` phishing messages, or STIX/MISP exports, call `ingest_telemetry_file(path=..., investigation_id=..., tlp=...)` to auto-detect, normalize, quarantine, protect victim assets under Bell-LaPadula, and mint immutable SHA-256 receipts.
+3. Call `get_investigation_playbook(playbook_id=...)` (e.g., `infostealer_ecosystem`, `rat_and_c2_frameworks`, `aitm_identity_phishing`, `edge_appliance_nday_apt`) or `lookup_malware_family(family=...)` to load structured pivot hierarchies, traps, ACH starters, and freshness-checked 2024–2026 MACO tradecraft.
