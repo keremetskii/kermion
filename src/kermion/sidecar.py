@@ -156,7 +156,14 @@ class SidecarInvestigationKernel:
         )
         self.store.anchor_entity(inv.id, goal_node.id, seed_ent.id, hop_depth=0)
 
-        if TLP_RANK[tlp_level] >= TLP_RANK[TLPLevel.AMBER] or verdict.category == "internal_rfc1918_asset":
+        # Register case seed in Bell-LaPadula sensitive index when strictly confidential (AMBER+STRICT / RED)
+        # or when the seed is an internal corporate asset (allows standard AMBER cases to enrich public attacker IPs
+        # on external commercial TI MCPs while strictly protecting internal victim observables!).
+        if (
+            TLP_RANK[tlp_level] >= TLP_RANK[TLPLevel.AMBER_STRICT]
+            or verdict.category == "internal_rfc1918_asset"
+            or allow_internal_seed
+        ):
             self.store.register_sensitive_value(inv.id, seed_ent.canonical_value, tlp_level, source_name="case_seed")
 
         return {

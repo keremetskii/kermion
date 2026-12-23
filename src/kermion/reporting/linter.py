@@ -142,6 +142,18 @@ class CTIReportLinter:
     ) -> LintReport:
         violations: list[LintViolation] = []
         sentences = split_sentences(text)
+        if not sentences:
+            violations.append(
+                LintViolation(
+                    rule_id="EMPTY_DRAFT",
+                    severity="HARD_FAIL",
+                    slot_id=slot_id,
+                    matched_text="",
+                    message="Draft prose is empty.",
+                    repair_instruction="Write 2-3 factual sentences grounded in the provided [F#] facts.",
+                )
+            )
+            return LintReport(passed=False, score=0, violations=violations)
 
         # Tier 1: Hard-banned lexicon & custom house banned phrases
         for word in HARD_BANNED_WORDS:
