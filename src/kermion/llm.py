@@ -132,6 +132,118 @@ class LLMRouterConfig:
 
 
 @dataclass
+class LLMCallTelemetry:
+    """Size-only per-call telemetry (zero prompt/response text stored — TLP-safe)."""
+
+    model: str
+    role: str
+    sys_static_bytes: int
+    sys_dynamic_bytes: int
+    user_bytes: int
+    input_tokens: int
+    output_tokens: int
+    from_cache: bool
+    latency_ms: float
+
+    @property
+    def total_prompt_bytes(self) -> int:
+        return self.sys_static_bytes + self.sys_dynamic_bytes + self.user_bytes
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, int(round((pct / 100.0) * (len(ordered) - 1)))))
+    return round(float(ordered[idx]), 2)
+
+
+class LLMContextTelemetry:
+    """ARTEX-style size-only prompt/cache/latency telemetry collector."""
+
+    def __init__(self) -> None:
+        self.records: list[LLMCallTelemetry] = []
+
+    def record(
+        self,
+        *,
+        model: str,
+        role: str,
+        sys_static_bytes: int,
+        sys_dynamic_bytes: int,
+        user_bytes: int,
+        input_tokens: int,
+        output_tokens: int,
+        from_cache: bool,
+        latency_ms: float,
+    ) -> None:
+        self.records.append(
+            LLMCallTelemetry(
+                model=model,
+                role=role,
+                sys_static_bytes=max(0, sys_static_bytes),
+                sys_dynamic_bytes=max(0, sys_dynamic_bytes),
+                user_bytes=max(0, user_bytes),
+                input_tokens=max(0, input_tokens),
+                output_tokens=max(0, output_tokens),
+                from_cache=from_cache,
+                latency_ms=max(0.0, latency_ms),
+            )
+        )
+
+    def summary(self) -> dict[str, Any]:
+        total = len(self.records)
+        if total == 0:
+            return {
+                "total_calls": 0,
+                "cache_hits": 0,
+                "cache_hit_rate": 0.0,
+                "total_sys_static_bytes": 0,
+                "total_sys_dynamic_bytes": 0,
+                "total_user_bytes": 0,
+                "pro_rata_shares": {"sys_static_pct": 0.0, "sys_dynamic_pct": 0.0, "user_pct": 0.0},
+                "prompt_bytes_p50": 0.0,
+                "prompt_bytes_p90": 0.0,
+                "prompt_bytes_max": 0,
+                "latency_ms_p50": 0.0,
+                "latency_ms_p90": 0.0,
+                "latency_ms_max": 0.0,
+                "total_input_tokens": 0,
+                "total_output_tokens": 0,
+            }
+
+        cache_hits = sum(1 for r in self.records if r.from_cache)
+        static_b = sum(r.sys_static_bytes for r in self.records)
+        dyn_b = sum(r.sys_dynamic_bytes for r in self.records)
+        user_b = sum(r.user_bytes for r in self.records)
+        grand_b = max(1, static_b + dyn_b + user_b)
+        prompt_sizes = [float(r.total_prompt_bytes) for r in self.records]
+        latencies = [float(r.latency_ms) for r in self.records]
+
+        return {
+            "total_calls": total,
+            "cache_hits": cache_hits,
+            "cache_hit_rate": round(cache_hits / total, 4),
+            "total_sys_static_bytes": static_b,
+            "total_sys_dynamic_bytes": dyn_b,
+            "total_user_bytes": user_b,
+            "pro_rata_shares": {
+                "sys_static_pct": round((static_b / grand_b) * 100.0, 2),
+                "sys_dynamic_pct": round((dyn_b / grand_b) * 100.0, 2),
+                "user_pct": round((user_b / grand_b) * 100.0, 2),
+            },
+            "prompt_bytes_p50": _percentile(prompt_sizes, 50),
+            "prompt_bytes_p90": _percentile(prompt_sizes, 90),
+            "prompt_bytes_max": int(max(prompt_sizes)),
+            "latency_ms_p50": _percentile(latencies, 50),
+            "latency_ms_p90": _percentile(latencies, 90),
+            "latency_ms_max": round(max(latencies), 2),
+            "total_input_tokens": sum(r.input_tokens for r in self.records),
+            "total_output_tokens": sum(r.output_tokens for r in self.records),
+        }
+
+
+@dataclass
 class LLMResponse:
     text: str
     model: str
@@ -161,6 +273,7 @@ class LLMRouter:
         self.budget = budget or TokenBudget()
         self._transport_override = transport_override
         self._cache: dict[str, LLMResponse] = {}
+        self.telemetry = LLMContextTelemetry()
 
     def _resolve_endpoint_url(self, model: str) -> str | None:
         """Resolve concrete network endpoint for a model so PolicyEngine can enforce loopback under TLP:RED."""
@@ -199,6 +312,7 @@ class LLMRouter:
         model_override: str | None = None,
         auto_reroute_local: bool = True,
         temperature: float | None = None,
+        system_dynamic_tail: str | None = None,
     ) -> LLMResponse:
         if model_override:
             decision = self.policy.check_llm_route(
@@ -221,14 +335,36 @@ class LLMRouter:
         if not final_decision.allowed:
             raise PermissionError(final_decision.reason)
 
+        # Cache-prefix split: keep `system_prompt` byte-identical across turns so provider KV caches
+        # hit the static prefix while dynamic per-turn state (e.g., RSI lessons / hints) rides in the tail.
+        dyn_tail = (system_dynamic_tail or "").strip()
+        effective_system = f"{system_prompt}\n\n{dyn_tail}" if dyn_tail else system_prompt
+        sys_static_b = len(system_prompt.encode("utf-8"))
+        sys_dyn_b = len(dyn_tail.encode("utf-8"))
+        user_b = len(user_prompt.encode("utf-8"))
+
         temp = self.config.temperature if temperature is None else temperature
         cache_key = hashlib.sha256(
-            json.dumps({"m": model, "s": system_prompt, "u": user_prompt, "t": temp}, sort_keys=True).encode("utf-8")
+            json.dumps(
+                {"m": model, "s": system_prompt, "sd": dyn_tail, "u": user_prompt, "t": temp},
+                sort_keys=True,
+            ).encode("utf-8")
         ).hexdigest()
 
         if cache_key in self._cache:
             self.budget.cache_hits += 1
             cached = self._cache[cache_key]
+            self.telemetry.record(
+                model=cached.model,
+                role=role,
+                sys_static_bytes=sys_static_b,
+                sys_dynamic_bytes=sys_dyn_b,
+                user_bytes=user_b,
+                input_tokens=0,
+                output_tokens=0,
+                from_cache=True,
+                latency_ms=0.0,
+            )
             return LLMResponse(
                 text=cached.text,
                 model=cached.model,
@@ -238,13 +374,13 @@ class LLMRouter:
                 tlp_rerouted_to_local=rerouted,
             )
 
-        est_in = max(1, (len(system_prompt) + len(user_prompt)) // 4)
+        est_in = max(1, (len(effective_system) + len(user_prompt)) // 4)
         ok_budget, budget_msg = self.budget.check_available(est_in + 500)
         if not ok_budget:
             raise RuntimeError(budget_msg)
 
         messages = [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": effective_system},
             {"role": "user", "content": user_prompt},
         ]
 
@@ -252,12 +388,31 @@ class LLMRouter:
 
         t0 = _time.perf_counter()
         if self._transport_override is not None:
-            text, in_tok, out_tok = self._transport_override(model, system_prompt, messages, temp)
+            text, in_tok, out_tok = self._transport_override(model, effective_system, messages, temp)
         else:
-            text, in_tok, out_tok = self._dispatch_http_with_retry(model, system_prompt, messages, temp, role=role)
+            text, in_tok, out_tok = self._dispatch_http_with_retry(
+                model,
+                effective_system,
+                messages,
+                temp,
+                role=role,
+                system_static_prefix=system_prompt,
+                system_dynamic_tail=dyn_tail,
+            )
         latency_ms = round((_time.perf_counter() - t0) * 1000.0, 2)
 
         self.budget.record(model, in_tok, out_tok, latency_ms=latency_ms)
+        self.telemetry.record(
+            model=model,
+            role=role,
+            sys_static_bytes=sys_static_b,
+            sys_dynamic_bytes=sys_dyn_b,
+            user_bytes=user_b,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            from_cache=False,
+            latency_ms=latency_ms,
+        )
         resp = LLMResponse(
             text=text,
             model=model,
@@ -278,6 +433,7 @@ class LLMRouter:
         tlp: TLPLevel = TLPLevel.CLEAR,
         role: str = "planner",
         model_override: str | None = None,
+        system_dynamic_tail: str | None = None,
     ) -> tuple[dict[str, Any], LLMResponse]:
         """Request strict JSON object output and validate required top-level keys."""
         import re as _re
@@ -288,6 +444,7 @@ class LLMRouter:
             tlp=tlp,
             role=role,
             model_override=model_override,
+            system_dynamic_tail=system_dynamic_tail,
         )
         cleaned = resp.text.strip()
         fence = _re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned)
@@ -309,6 +466,8 @@ class LLMRouter:
         messages: list[dict[str, str]],
         temperature: float,
         role: str = "planner",
+        system_static_prefix: str | None = None,
+        system_dynamic_tail: str | None = None,
     ) -> tuple[str, int, int]:
         import time as _time
 
@@ -316,7 +475,15 @@ class LLMRouter:
         attempts = max(1, self.config.max_retries + 1)
         for attempt in range(attempts):
             try:
-                return self._dispatch_http(model, system_prompt, messages, temperature, role=role)
+                return self._dispatch_http(
+                    model,
+                    system_prompt,
+                    messages,
+                    temperature,
+                    role=role,
+                    system_static_prefix=system_static_prefix,
+                    system_dynamic_tail=system_dynamic_tail,
+                )
             except requests.HTTPError as exc:
                 last_exc = exc
                 status = exc.response.status_code if exc.response is not None else 0
@@ -351,6 +518,8 @@ class LLMRouter:
         messages: list[dict[str, str]],
         temperature: float,
         role: str = "planner",
+        system_static_prefix: str | None = None,
+        system_dynamic_tail: str | None = None,
     ) -> tuple[str, int, int]:
         low = model.lower()
         if low.startswith("ollama/"):
@@ -418,6 +587,13 @@ class LLMRouter:
             if not api_key:
                 raise RuntimeError("ANTHROPIC_API_KEY environment variable is required for Anthropic models.")
             tag = model.split("/", 1)[1] if "/" in model else model
+            static_sys = system_static_prefix if system_static_prefix is not None else system_prompt
+            dyn_sys = (system_dynamic_tail or "").strip()
+            system_blocks: list[dict[str, Any]] = [
+                {"type": "text", "text": static_sys, "cache_control": {"type": "ephemeral"}}
+            ]
+            if dyn_sys:
+                system_blocks.append({"type": "text", "text": dyn_sys})
             r = requests.post(
                 self.config.anthropic_base_url,
                 headers={
@@ -429,7 +605,7 @@ class LLMRouter:
                     "model": tag,
                     "max_tokens": 2048,
                     "temperature": temperature,
-                    "system": system_prompt,
+                    "system": system_blocks,
                     "messages": [m for m in messages if m["role"] != "system"],
                 },
                 timeout=self.config.timeout_seconds,

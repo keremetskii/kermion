@@ -268,12 +268,12 @@
     {
       "id": "CF-021",
       "epic": "E03",
-      "title": "Isolated Docker Egress Proxy (default-deny RFC1918/metadata + optional Tor egress for HITL active steps)",
+      "title": "Production Go Egress Proxy Sidecar (dial-time anti-DNS-rebinding SSRF guard for metadata/RFC1918/CGNAT/NAT64/6to4, TLP:RED air-gap kill-switch, domain allowlist & SHA-256 JSONL audit log)",
       "phase": "v0.5",
-      "status": "planned",
+      "status": "done",
       "priority": "P1",
       "data_mode": "Local",
-      "module": "docker/egress/"
+      "module": "go/egress-proxy/"
     },
     {
       "id": "CF-022",
@@ -818,12 +818,12 @@
     {
       "id": "CF-076",
       "epic": "E12",
-      "title": "Async Production Control Plane (FastAPI + SSE/WebSocket streaming + async httpx worker pool) + Go Egress & Recording Proxy Sidecar (CF-021)",
+      "title": "Async Concurrent OSINT Dispatcher + SQLite Disk TTL Cache + Noise-Governor Profiles + Go Egress & Recording Proxy Sidecar (CF-021)",
       "phase": "v1.0",
-      "status": "planned",
+      "status": "done",
       "priority": "P1",
       "data_mode": "Local/Docker",
-      "module": "egress-proxy/"
+      "module": "src/kermion/egress.py + go/egress-proxy/"
     }
   ]
 }

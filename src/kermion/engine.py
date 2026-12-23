@@ -58,12 +58,14 @@ class KermionEngine:
         hygiene: PivotHygieneEngine | None = None,
         policy: SecurityPolicyEngine | None = None,
         llm_planner: Any | None = None,
+        osint_cache: Any | None = None,
     ) -> None:
         self.store = store
         self.connectors: dict[str, BaseConnector] = {c.name: c for c in (connectors or [])}
         self.hygiene = hygiene or PivotHygieneEngine()
         self.policy = policy or SecurityPolicyEngine()
         self.llm_planner = llm_planner
+        self.osint_cache = osint_cache
         self.ach_engine = ACHEngine()
         self.local_ingestor = LocalTextIngestConnector(policy=self.policy)
 
@@ -505,15 +507,54 @@ class KermionEngine:
                 self.store.mark_connector_explored(inv.id, entity.id, connector.name)
 
                 try:
-                    result, receipt, msg = connector.execute_guarded(
-                        investigation_id=inv.id,
-                        entity_type=entity.entity_type,
-                        value=entity.canonical_value,
-                        tlp=inv.tlp_level,
-                        pap=inv.pap_mode,
-                        policy=self.policy,
-                        hitl_approval_token=hitl_approval_token,
-                    )
+                    cached_res = None
+                    if self.osint_cache is not None:
+                        pol_dec = self.policy.check_connector_call(
+                            tlp=inv.tlp_level,
+                            pap=inv.pap_mode,
+                            source_name=connector.name,
+                            is_external=connector.is_external,
+                            is_active=connector.is_active,
+                            hitl_approval_token=hitl_approval_token,
+                        )
+                        if pol_dec.allowed:
+                            cached_res = self.osint_cache.get(
+                                connector.name, entity.entity_type, entity.canonical_value, tlp=inv.tlp_level
+                            )
+                    if cached_res is not None:
+                        from .models import EvidenceReceipt
+
+                        result = cached_res
+                        receipt = EvidenceReceipt.mint(
+                            investigation_id=inv.id,
+                            source_name=result.source_name,
+                            source_reliability=lookup_source_reliability(result.source_name),
+                            query_ref=result.query_ref,
+                            raw_payload=result.raw_payload,
+                            tlp_level=inv.tlp_level,
+                            root_origin_id=result.root_origin_id,
+                            tainted_untrusted=result.tainted_untrusted,
+                            prompt_injection_hit=result.prompt_injection_hit,
+                        )
+                        msg = "ok:cache_hit"
+                    else:
+                        result, receipt, msg = connector.execute_guarded(
+                            investigation_id=inv.id,
+                            entity_type=entity.entity_type,
+                            value=entity.canonical_value,
+                            tlp=inv.tlp_level,
+                            pap=inv.pap_mode,
+                            policy=self.policy,
+                            hitl_approval_token=hitl_approval_token,
+                        )
+                        if result is not None and self.osint_cache is not None:
+                            self.osint_cache.put(
+                                connector.name,
+                                entity.entity_type,
+                                entity.canonical_value,
+                                result,
+                                tlp=inv.tlp_level,
+                            )
                 except Exception as exc:
                     self.store.append_audit(
                         event_type="worker_error",
