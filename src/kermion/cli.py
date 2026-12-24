@@ -523,16 +523,16 @@ def playbook_run(
 @main.command()
 @click.option("--host", default="127.0.0.1", help="Bind address (default strictly loopback 127.0.0.1).")
 @click.option("--port", default=8787, type=int)
-@click.option("--db", default=str(DEFAULT_DB))
+@click.option("--db", default=str(DEFAULT_DB), help="SQLite WAL path or PostgreSQL 16 DSN (postgresql://...) for Team Mode.")
 @click.option("--live-connectors", is_flag=True, default=False, help="Enable all configured live passive OSINT API connectors.")
 @click.option("--llm", "llm_model", default=None, help="Optional LLM model for live report studio (e.g. gemini/gemini-flash-latest).")
 def serve(host: str, port: int, db: str, live_connectors: bool, llm_model: str | None) -> None:
-    """Launch the local Dual-Graph Web Console (prints clickable one-time Setup Token URL)."""
+    """Launch the local Dual-Graph Case Cockpit & Multi-Analyst Team Mode Console."""
     app = create_app(db_path=db, enable_live_connectors=live_connectors, llm_model=llm_model)
     tok = app.config["KERMION_TOKEN"]
-    click.echo(f"Kermion Web Console starting at http://{host}:{port}/?token={tok}")
+    click.echo(f"Kermion Case Cockpit starting at http://{host}:{port}/?token={tok}")
     click.echo(f"Setup token (X-Kermion-Token): {tok}")
-    app.run(host=host, port=port, debug=False)
+    app.run(host=host, port=port, debug=False, threaded=True)
 
 
 @main.command("mcp-serve")

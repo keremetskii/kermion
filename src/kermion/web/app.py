@@ -14,14 +14,19 @@ import ipaddress
 from pathlib import Path
 import re
 import secrets
+import tempfile
 from typing import Any
 
 from flask import Flask, jsonify, render_template, request
 
 from ..connectors.tier1_osint import build_all_configured_connectors
+from ..decay import IOCDecayEngine
+from ..detections.pr_packager import DetectionPRPackager
 from ..detections.validator import validate_sigma_rule, validate_yara_rule
+from ..dreamer import DreamerReflector
 from ..engine import KermionEngine
 from ..env import load_dotenv_if_present
+from ..evidence_bundle import export_evidence_bundle_zip, verify_evidence_bundle_zip
 from ..exporters import (
     export_attack_navigator_layer,
     export_detection_scaffolds,
@@ -29,6 +34,7 @@ from ..exporters import (
 )
 from ..frameworks import FrameworkAnalyzer
 from ..hygiene import PivotHygieneEngine
+from ..hypothesis_loop import HypothesisDrivenACHOrchestrator
 from ..llm import LLMRouter, LLMRouterConfig
 from ..models import EntityType, PAPMode, TLPLevel
 from ..org_context import evaluate_ssvc
@@ -43,9 +49,20 @@ from ..reporting import (
     extract_style_profile_from_texts,
     get_builtin_profile,
 )
+from ..reporting.redactor import export_sanitized_share_bundle
+from ..sidecar import SidecarInvestigationKernel
 from ..storage import DualGraphStore
+from ..storage_pg import open_dual_graph_store
 from ..vti.poc_vetter import FakePoCScanner
 from ..watchtower import WatchtowerEngine
+
+
+_ANALYST_ID_CLEAN_RE = re.compile(r"[^a-zA-Z0-9._:@/-]+")
+
+
+def _sanitize_analyst_id(raw: str | None) -> str:
+    cleaned = _ANALYST_ID_CLEAN_RE.sub("_", str(raw or "").strip())[:64].strip("_")
+    return cleaned or "web_analyst"
 
 
 def _detect_seed_type(value: str) -> EntityType:
@@ -75,7 +92,7 @@ def create_app(
     app.config["KERMION_TOKEN"] = token
     app.config["KERMION_DB"] = str(db_path)
 
-    store = DualGraphStore(db_path)
+    store = open_dual_graph_store(db_path)
     connectors = build_all_configured_connectors() if enable_live_connectors else []
     llm_router: LLMRouter | None = None
     if llm_model:
@@ -86,6 +103,11 @@ def create_app(
         llm_router = LLMRouter(config=cfg)
     policy = SecurityPolicyEngine(use_ml_cascade=True, stage2_router=llm_router)
     engine = KermionEngine(store=store, connectors=connectors, policy=policy)
+    sidecar = SidecarInvestigationKernel(store=store, policy=policy)
+    dreamer = DreamerReflector(store=store, llm_router=llm_router)
+    ach_orchestrator = HypothesisDrivenACHOrchestrator()
+    decay_engine = IOCDecayEngine()
+    pr_packager = DetectionPRPackager()
     hygiene = PivotHygieneEngine()
     frameworks = FrameworkAnalyzer()
     for pack in (build_counter_ai_pack(), build_frontier_ai_threat_pack()):
@@ -98,6 +120,10 @@ def create_app(
 
     app.extensions["kermion_store"] = store
     app.extensions["kermion_engine"] = engine
+    app.extensions["kermion_sidecar"] = sidecar
+
+    def _current_analyst() -> str:
+        return _sanitize_analyst_id(request.headers.get("X-Kermion-Analyst"))
 
     @app.after_request
     def _security_headers(resp):
@@ -127,9 +153,14 @@ def create_app(
     @app.get("/api/health")
     def health():
         ok, count, msg = store.verify_audit_chain()
+        backend = "postgresql" if not isinstance(store, DualGraphStore) else (
+            "sqlite_memory" if str(db_path) == ":memory:" else "sqlite_wal"
+        )
         return jsonify(
             {
                 "status": "ok",
+                "team_mode": True,
+                "storage_backend": backend,
                 "audit_chain_verified": ok,
                 "audit_entries": count,
                 "audit_message": msg,
@@ -181,14 +212,22 @@ def create_app(
             max_hops=max_hops,
             max_intents=max_intents,
         )
+        analyst = _current_analyst()
+        store.append_audit(
+            event_type="cockpit_case_opened",
+            actor=analyst,
+            payload={"title": title, "seed": f"{seed_type.value}:{seed_val}", "tlp": tlp.value},
+            investigation_id=inv.id,
+        )
         ingested = 0
         if raw_text:
-            ingested = engine.ingest_local_text(inv.id, raw_text, source_label="web_console_input")
+            ingested = engine.ingest_local_text(inv.id, raw_text, source_label=f"web_console:{analyst}")
 
         summary = engine.run_autonomous_loop(inv.id)
         return jsonify(
             {
                 "investigation_id": inv.id,
+                "opened_by": analyst,
                 "status": summary.investigation.status,
                 "entities_count": summary.entities_count,
                 "receipts_count": summary.receipts_count,
@@ -211,6 +250,7 @@ def create_app(
         rels = store.get_investigation_relationships(inv.id)
         exp_nodes = store.get_exploration_nodes(inv.id)
         receipts = store.get_investigation_receipts(inv.id)
+        retracted_receipts = store.get_retracted_receipts(inv.id)
         overlaps = store.find_silent_overlaps(inv.id)
 
         return jsonify(
@@ -278,6 +318,7 @@ def create_app(
                     }
                     for r in receipts
                 ],
+                "retracted_receipts": retracted_receipts,
                 "silent_overlaps": [
                     {"entity": f"{o.entity.entity_type.value}:{o.entity.canonical_value}", "cases": o.overlapping_titles}
                     for o in overlaps
@@ -292,20 +333,337 @@ def create_app(
         hint = str(body.get("hint", "")).strip()
         if not hint:
             return jsonify({"error": "Hint text required."}), 400
-        node_id = engine.inject_hint(inv_id, hint)
-        return jsonify({"node_id": node_id, "hint": hint})
+        analyst = _current_analyst()
+        node_id = engine.inject_hint(inv_id, hint, actor=analyst)
+        return jsonify({"node_id": node_id, "hint": hint, "actor": analyst})
 
     @app.post("/api/investigations/<inv_id>/pause")
     @require_token
     def pause_inv(inv_id: str):
-        engine.pause(inv_id)
-        return jsonify({"status": "paused"})
+        analyst = _current_analyst()
+        engine.pause(inv_id, actor=analyst)
+        return jsonify({"status": "paused", "actor": analyst})
 
     @app.post("/api/investigations/<inv_id>/resume")
     @require_token
     def resume_inv(inv_id: str):
-        engine.resume(inv_id)
-        return jsonify({"status": "running"})
+        analyst = _current_analyst()
+        engine.resume(inv_id, actor=analyst)
+        return jsonify({"status": "running", "actor": analyst})
+
+    # ------------------------------------------------------------------
+    # Interactive Case Cockpit & Multi-Analyst Team Mode APIs (CF-093)
+    # ------------------------------------------------------------------
+    @app.post("/api/investigations/<inv_id>/receipts/<receipt_id>/retract")
+    @require_token
+    def cockpit_retract_receipt(inv_id: str, receipt_id: str):
+        body = request.get_json(silent=True) or {}
+        reason = str(body.get("reason", "")).strip()
+        if not reason:
+            return jsonify({"error": "Retraction 'reason' is required for non-monotonic belief revision."}), 400
+        analyst = _current_analyst()
+        try:
+            res = sidecar.retract_evidence(
+                investigation_id=inv_id,
+                receipt_id=receipt_id,
+                reason=reason,
+                actor=analyst,
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 404
+        return jsonify(res)
+
+    @app.get("/api/investigations/<inv_id>/dreamer")
+    @require_token
+    def cockpit_list_dreamer(inv_id: str):
+        if not store.get_investigation(inv_id):
+            return jsonify({"error": "Investigation not found."}), 404
+        batches = dreamer.list_batches(inv_id)
+        return jsonify({"investigation_id": inv_id, "batches": [b.to_dict() for b in batches]})
+
+    @app.post("/api/investigations/<inv_id>/dreamer/reflect")
+    @require_token
+    def cockpit_run_dreamer(inv_id: str):
+        body = request.get_json(silent=True) or {}
+        try:
+            max_p = max(1, min(6, int(body.get("max_proposals", 6))))
+        except (TypeError, ValueError):
+            return jsonify({"error": "'max_proposals' must be an integer."}), 400
+        try:
+            batch = dreamer.reflect(inv_id, use_llm=False, max_proposals=max_p)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 404
+        return jsonify(batch.to_dict()), 201
+
+    @app.post("/api/investigations/<inv_id>/dreamer/decision")
+    @require_token
+    def cockpit_dreamer_decision(inv_id: str):
+        if not store.get_investigation(inv_id):
+            return jsonify({"error": "Investigation not found."}), 404
+        body = request.get_json(force=True) or {}
+        batch_id = str(body.get("batch_id", "")).strip()
+        proposal_id = str(body.get("proposal_id", "")).strip()
+        status = str(body.get("status", "promoted")).strip().lower()
+        if not batch_id or not proposal_id:
+            return jsonify({"error": "'batch_id' and 'proposal_id' are required."}), 400
+        if status not in ("promoted", "rejected"):
+            return jsonify({"error": "Status must be 'promoted' or 'rejected'."}), 400
+        analyst = _current_analyst()
+        ok = dreamer.promote_proposal(
+            batch_id,
+            proposal_id,
+            status=status,
+            analyst=analyst,
+            materialize_claim=(status == "promoted"),
+        )
+        if not ok:
+            return jsonify({"error": "Dreamer batch or proposal not found."}), 404
+        return jsonify(
+            {
+                "investigation_id": inv_id,
+                "batch_id": batch_id,
+                "proposal_id": proposal_id,
+                "status": status,
+                "reviewed_by": analyst,
+                "materialized_claim": status == "promoted",
+            }
+        )
+
+    @app.get("/api/investigations/<inv_id>/ach")
+    @require_token
+    def cockpit_ach_assessment(inv_id: str):
+        try:
+            step = ach_orchestrator.assess_and_propose_step(store, inv_id)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 404
+        ach = step.ach
+        return jsonify(
+            {
+                "investigation_id": inv_id,
+                "leading_hypothesis": (
+                    {"code": ach.leading_hypothesis.code, "statement": ach.leading_hypothesis.statement}
+                    if ach.leading_hypothesis
+                    else None
+                ),
+                "ranked_hypotheses": [
+                    {
+                        "code": h.code,
+                        "statement": h.statement,
+                        "is_devils_advocate": h.is_devils_advocate,
+                        "inconsistency_penalty": round(score, 3),
+                    }
+                    for h, score in ach.ranked_hypotheses
+                ],
+                "margin": round(step.margin, 3),
+                "is_tie": step.is_tie,
+                "confidence_cap": step.confidence_cap,
+                "linchpins": [
+                    {
+                        "evidence_id": lp.evidence_id,
+                        "label": lp.label,
+                        "original_winner": lp.original_winner,
+                        "flipped_winner": lp.flipped_winner,
+                        "explanation": lp.explanation,
+                    }
+                    for lp in ach.linchpins
+                ],
+                "low_diagnosticity_noise": list(ach.low_diagnosticity_noise),
+                "top_gaps": [
+                    {
+                        "gap_id": g.gap_id,
+                        "information_gain": round(g.information_gain, 3),
+                        "target_hypothesis": g.target_hypothesis,
+                        "rationale": g.rationale,
+                        "recommended_action": g.recommended_action,
+                    }
+                    for g in step.gaps[:5]
+                ],
+            }
+        )
+
+    @app.get("/api/investigations/<inv_id>/decay")
+    @require_token
+    def cockpit_ioc_decay(inv_id: str):
+        try:
+            wl = decay_engine.compile_watchlist(store, inv_id)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 404
+        out = wl.to_dict()
+        out["items"] = [a.to_dict() for a in wl.all_assessments]
+        return jsonify(out)
+
+    @app.post("/api/investigations/<inv_id>/sightings")
+    @require_token
+    def cockpit_record_sighting(inv_id: str):
+        if not store.get_investigation(inv_id):
+            return jsonify({"error": "Investigation not found."}), 404
+        body = request.get_json(force=True) or {}
+        raw_type = str(body.get("entity_type", "")).strip().lower()
+        value = str(body.get("value", "")).strip()
+        sighting_type = str(body.get("sighting_type", "positive")).strip().lower()
+        note = str(body.get("note", "")).strip() or None
+        if not value:
+            return jsonify({"error": "'value' is required."}), 400
+        if sighting_type not in ("positive", "false_positive", "reconfirm", "expired"):
+            return jsonify({"error": "Invalid 'sighting_type'."}), 400
+        try:
+            et = EntityType(raw_type) if raw_type else _detect_seed_type(value)
+        except ValueError:
+            return jsonify({"error": f"Unknown entity_type '{raw_type}'."}), 400
+        ent = store.get_entity_by_value(et, value)
+        if not ent:
+            return jsonify({"error": f"Entity '{et.value}:{value}' not found in store."}), 404
+        try:
+            conf = max(0, min(100, int(body.get("confidence", 85))))
+        except (TypeError, ValueError):
+            return jsonify({"error": "'confidence' must be an integer."}), 400
+        analyst = _current_analyst()
+        sighting = store.record_entity_sighting(
+            entity_id=ent.id,
+            sighting_type=sighting_type,
+            source_name=analyst,
+            investigation_id=inv_id,
+            confidence=conf,
+            note=note,
+        )
+        updated_decay = decay_engine.evaluate_entity(
+            ent,
+            sightings=store.get_entity_sightings(ent.id),
+        )
+        return jsonify({"sighting": sighting, "updated_decay": updated_decay.to_dict()}), 201
+
+    @app.post("/api/investigations/<inv_id>/export-bundle")
+    @require_token
+    def cockpit_export_bundle(inv_id: str):
+        inv = store.get_investigation(inv_id)
+        if not inv:
+            return jsonify({"error": "Investigation not found."}), 404
+        body = request.get_json(silent=True) or {}
+        kind = str(body.get("kind", "evidence_zip")).strip().lower()
+        analyst = _current_analyst()
+
+        if kind == "detection_pr":
+            bundle = pr_packager.build_pr_bundle(store, inv.id)
+            store.append_audit(
+                event_type="cockpit_detection_pr_compiled",
+                actor=analyst,
+                payload={"title": bundle.title, "pr_ready": bundle.pr_ready},
+                investigation_id=inv.id,
+            )
+            out = bundle.to_dict(include_files=False)
+            out["kind"] = "detection_pr"
+            out["pr_description_md"] = bundle.pr_description_md
+            out["exported_by"] = analyst
+            return jsonify(out)
+
+        if kind == "nis2_sanitized":
+            try:
+                target_tlp = TLPLevel(str(body.get("target_tlp", "GREEN")))
+            except ValueError:
+                return jsonify({"error": f"Invalid target_tlp. Allowed: {[t.value for t in TLPLevel]}"}), 400
+            profile = str(body.get("profile", "nis2_24h")).strip().lower()
+            victim_tokens = [str(x) for x in (body.get("victim_tokens") or []) if str(x).strip()]
+            try:
+                res = export_sanitized_share_bundle(
+                    store,
+                    inv.id,
+                    target_tlp=target_tlp,
+                    share_profile=profile,
+                    extra_sensitive_tokens=victim_tokens or None,
+                )
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            store.append_audit(
+                event_type="cockpit_sanitized_share_exported",
+                actor=analyst,
+                payload={
+                    "target_tlp": target_tlp.value,
+                    "share_profile": profile,
+                    "redactions_applied": res.redactions_applied,
+                    "residual_leak_check_passed": res.residual_leak_check_passed,
+                },
+                investigation_id=inv.id,
+            )
+            out = res.to_dict(include_payload=False)
+            out["kind"] = "nis2_sanitized"
+            out["exported_by"] = analyst
+            return jsonify(out)
+
+        if kind == "evidence_zip":
+            if str(db_path) != ":memory:" and not str(db_path).startswith(("postgresql://", "postgres://")):
+                export_dir = Path(db_path).resolve().parent / "exports"
+                export_dir.mkdir(parents=True, exist_ok=True)
+            else:
+                export_dir = Path(tempfile.mkdtemp(prefix="kermion_cockpit_exports_"))
+            safe_id = re.sub(r"[^a-zA-Z0-9_-]+", "", inv.id)[:16] or "case"
+            out_zip = export_dir / f"kermion_bundle_{safe_id}.zip"
+            exported = export_evidence_bundle_zip(store, inv.id, out_zip)
+            verified = verify_evidence_bundle_zip(out_zip)
+            store.append_audit(
+                event_type="cockpit_evidence_bundle_exported",
+                actor=analyst,
+                payload={
+                    "zip_name": out_zip.name,
+                    "bundle_sha256": exported.archive_sha256,
+                    "verified": verified.ok,
+                },
+                investigation_id=inv.id,
+            )
+            return jsonify(
+                {
+                    "kind": "evidence_zip",
+                    "exported_by": analyst,
+                    "zip_filename": out_zip.name,
+                    "bundle_sha256": exported.archive_sha256,
+                    "entry_count": exported.entry_count,
+                    "receipt_count": exported.receipt_count,
+                    "verified": verified.ok,
+                    "entries_checked": verified.entries_checked,
+                    "receipts_checked": verified.receipts_checked,
+                    "errors": verified.errors,
+                }
+            )
+
+        return jsonify({"error": f"Unknown export kind '{kind}'. Use evidence_zip, detection_pr, or nis2_sanitized."}), 400
+
+    @app.get("/api/investigations/<inv_id>/audit")
+    @require_token
+    def cockpit_investigation_audit(inv_id: str):
+        if not store.get_investigation(inv_id):
+            return jsonify({"error": "Investigation not found."}), 404
+        try:
+            limit = max(1, min(200, int(request.args.get("limit", 50))))
+        except (TypeError, ValueError):
+            limit = 50
+        ok, total, msg = store.verify_audit_chain()
+        entries = store.list_audit_entries(investigation_id=inv_id, limit=limit)
+        return jsonify(
+            {
+                "investigation_id": inv_id,
+                "audit_chain_verified": ok,
+                "audit_entries_total": total,
+                "audit_message": msg,
+                "entries": entries,
+            }
+        )
+
+    @app.get("/api/audit")
+    @require_token
+    def cockpit_global_audit():
+        try:
+            limit = max(1, min(200, int(request.args.get("limit", 50))))
+        except (TypeError, ValueError):
+            limit = 50
+        ok, total, msg = store.verify_audit_chain()
+        entries = store.list_audit_entries(investigation_id=None, limit=limit)
+        return jsonify(
+            {
+                "audit_chain_verified": ok,
+                "audit_entries_total": total,
+                "audit_message": msg,
+                "entries": entries,
+            }
+        )
 
     @app.post("/api/investigations/<inv_id>/report")
     @require_token

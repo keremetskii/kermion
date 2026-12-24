@@ -51,7 +51,8 @@
     <span id="auditBadge" class="pill ok">Audit Ledger: checking...</span>
   </div>
   <div class="token-bar">
-    <input id="tokenInput" type="password" placeholder="Setup Token (X-Kermion-Token)" style="width:240px" />
+    <input id="analystInput" type="text" placeholder="Analyst ID (e.g. alice@soc)" style="width:165px" />
+    <input id="tokenInput" type="password" placeholder="Setup Token (X-Kermion-Token)" style="width:220px" />
     <button class="primary" onclick="connectConsole()">Connect</button>
   </div>
 </header>
@@ -79,6 +80,7 @@
   <main>
     <div class="tabs">
       <button class="tab active" onclick="switchTab('reality', this)">Threat Reality Graph</button>
+      <button class="tab" onclick="switchTab('cockpit', this)">Case Cockpit</button>
       <button class="tab" onclick="switchTab('exploration', this)">Exploration Lineage</button>
       <button class="tab" onclick="switchTab('report', this)">Anti-Slop Report Studio</button>
       <button class="tab" onclick="switchTab('tools', this)">Defender Workbench</button>
@@ -94,6 +96,27 @@
     <div class="stage">
       <div id="tab-reality">
         <svg id="graphSvg" class="graph" viewBox="0 0 900 520"></svg>
+      </div>
+      <div id="tab-cockpit" style="display:none">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          <button class="primary" onclick="loadAchFlipTest()">Verify ACH Flip-Test</button>
+          <button onclick="runDreamerReflect()">Run Dreamer Reflect</button>
+          <button onclick="loadDecayWatchlist()">Refresh IOC Decay</button>
+          <button onclick="exportCockpitBundle('evidence_zip')">Export Verified ZIP</button>
+          <button onclick="exportCockpitBundle('detection_pr')">Compile Detection PR</button>
+          <button onclick="exportCockpitBundle('nis2_sanitized')">Export NIS2 24h Sanitized</button>
+          <button onclick="loadCaseAudit()">Refresh Audit Trail</button>
+        </div>
+        <div class="sec-title">ACH Competing Hypotheses &amp; Leave-One-Out Flip-Test</div>
+        <pre id="achBox">Select a case and click Verify ACH Flip-Test.</pre>
+        <div class="sec-title">Tool-Free Dreamer Proposals (1-Click HITL Approval)</div>
+        <div id="dreamerList" class="muted">No Dreamer proposals loaded yet.</div>
+        <div class="sec-title">IOC Decay Watchlist &amp; 1-Click Sightings</div>
+        <div id="decayList" class="muted">No decay watchlist loaded yet.</div>
+        <div class="sec-title">Verified Bundle / Detection PR / NIS2 Export Output</div>
+        <pre id="bundleOut">Ready.</pre>
+        <div class="sec-title">Team Hash-Chained Audit Trail</div>
+        <div id="auditList" class="muted">No audit entries loaded yet.</div>
       </div>
       <div id="tab-exploration" style="display:none">
         <div id="expNodes"></div>
@@ -150,16 +173,20 @@
 
 <script>
 let TOKEN = sessionStorage.getItem("kermion_token") || "";
+let ANALYST_ID = sessionStorage.getItem("kermion_analyst") || "lead_analyst";
 let CURRENT_INV = null;
 let CURRENT_DATA = null;
 if (TOKEN) document.getElementById("tokenInput").value = TOKEN;
+document.getElementById("analystInput").value = ANALYST_ID;
 
 function clearNode(el) {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
 
 async function api(path, method="GET", body=null) {
-  const opts = { method, headers: { "X-Kermion-Token": TOKEN } };
+  ANALYST_ID = (document.getElementById("analystInput").value || "web_analyst").trim() || "web_analyst";
+  sessionStorage.setItem("kermion_analyst", ANALYST_ID);
+  const opts = { method, headers: { "X-Kermion-Token": TOKEN, "X-Kermion-Analyst": ANALYST_ID } };
   if (body) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
   const r = await fetch(path, opts);
   const data = await r.json();
@@ -383,6 +410,176 @@ function renderReceipts(list) {
     sha.textContent = `sha256: ${String(r.sha256 || "").slice(0, 16)}…`;
     row.appendChild(sha);
 
+    const retractBtn = document.createElement("button");
+    retractBtn.textContent = "Retract Receipt";
+    retractBtn.style.marginTop = "6px";
+    retractBtn.style.fontSize = "11px";
+    retractBtn.addEventListener("click", () => retractReceipt(r.id));
+    row.appendChild(retractBtn);
+
+    box.appendChild(row);
+  });
+}
+
+async function retractReceipt(receiptId) {
+  if (!CURRENT_INV) return;
+  const reason = window.prompt("Reason for non-monotonic retraction (recorded in SHA-256 audit ledger):", "Refuted false positive");
+  if (!reason || !reason.trim()) return;
+  const res = await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/receipts/${encodeURIComponent(receiptId)}/retract`, "POST", { reason: reason.trim() });
+  document.getElementById("inspectorBox").textContent = "Receipt Retracted:\n" + JSON.stringify(res, null, 2);
+  await checkHealth();
+  await selectCase(CURRENT_INV);
+}
+
+async function loadAchFlipTest() {
+  if (!CURRENT_INV) return;
+  const res = await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/ach`);
+  document.getElementById("achBox").textContent = JSON.stringify(res, null, 2);
+}
+
+async function runDreamerReflect() {
+  if (!CURRENT_INV) return;
+  await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/dreamer/reflect`, "POST", { max_proposals: 6 });
+  await loadDreamerBatches();
+  await checkHealth();
+}
+
+async function loadDreamerBatches() {
+  if (!CURRENT_INV) return;
+  const res = await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/dreamer`);
+  const box = document.getElementById("dreamerList");
+  clearNode(box);
+  const batches = res.batches || [];
+  if (!batches.length) {
+    box.textContent = "No Dreamer proposals yet. Click Run Dreamer Reflect.";
+    return;
+  }
+  batches.forEach(b => {
+    (b.proposals || []).forEach(p => {
+      const row = document.createElement("div");
+      row.className = "node-row";
+      const hdr = document.createElement("div");
+      const kindB = document.createElement("b");
+      kindB.textContent = `[${String(p.kind || "").toUpperCase()} · ${String(p.status || "candidate")}] `;
+      hdr.appendChild(kindB);
+      hdr.appendChild(document.createTextNode(String(p.summary || "")));
+      row.appendChild(hdr);
+
+      const cites = document.createElement("div");
+      cites.className = "muted";
+      cites.textContent = `Facts: ${(p.source_fact_ids || []).join(", ")}`;
+      row.appendChild(cites);
+
+      if (p.status === "candidate") {
+        const actions = document.createElement("div");
+        actions.style.display = "flex";
+        actions.style.gap = "6px";
+        actions.style.marginTop = "6px";
+
+        const approveBtn = document.createElement("button");
+        approveBtn.className = "primary";
+        approveBtn.textContent = "Approve → Claim";
+        approveBtn.addEventListener("click", () => decideDreamer(b.batch_id, p.proposal_id, "promoted"));
+
+        const rejectBtn = document.createElement("button");
+        rejectBtn.textContent = "Reject";
+        rejectBtn.addEventListener("click", () => decideDreamer(b.batch_id, p.proposal_id, "rejected"));
+
+        actions.appendChild(approveBtn);
+        actions.appendChild(rejectBtn);
+        row.appendChild(actions);
+      }
+      box.appendChild(row);
+    });
+  });
+}
+
+async function decideDreamer(batchId, proposalId, status) {
+  if (!CURRENT_INV) return;
+  await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/dreamer/decision`, "POST", {
+    batch_id: batchId,
+    proposal_id: proposalId,
+    status
+  });
+  await loadDreamerBatches();
+  await checkHealth();
+  await selectCase(CURRENT_INV);
+}
+
+async function loadDecayWatchlist() {
+  if (!CURRENT_INV) return;
+  const res = await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/decay`);
+  const box = document.getElementById("decayList");
+  clearNode(box);
+  const items = res.items || [];
+  if (!items.length) {
+    box.textContent = "No scored IOCs in decay watchlist.";
+    return;
+  }
+  items.forEach(item => {
+    const row = document.createElement("div");
+    row.className = "node-row";
+    const hdr = document.createElement("div");
+    const b = document.createElement("b");
+    b.textContent = `${item.entity_type}:${item.canonical_value} `;
+    hdr.appendChild(b);
+    const pill = document.createElement("span");
+    pill.className = "pill " + (item.status === "active" ? "ok" : (item.status === "revoked_fp" ? "bad" : "warn"));
+    pill.textContent = `${item.status} (${item.decay_score})`;
+    hdr.appendChild(pill);
+    row.appendChild(hdr);
+
+    const actions = document.createElement("div");
+    actions.style.display = "flex";
+    actions.style.gap = "6px";
+    actions.style.marginTop = "6px";
+
+    const posBtn = document.createElement("button");
+    posBtn.textContent = "+ Confirm Sighting";
+    posBtn.addEventListener("click", () => recordSighting(item.entity_type, item.canonical_value, "positive"));
+
+    const fpBtn = document.createElement("button");
+    fpBtn.textContent = "Mark False Positive";
+    fpBtn.addEventListener("click", () => recordSighting(item.entity_type, item.canonical_value, "false_positive"));
+
+    actions.appendChild(posBtn);
+    actions.appendChild(fpBtn);
+    row.appendChild(actions);
+    box.appendChild(row);
+  });
+}
+
+async function recordSighting(entityType, value, sightingType) {
+  if (!CURRENT_INV) return;
+  await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/sightings`, "POST", {
+    entity_type: entityType,
+    value,
+    sighting_type: sightingType,
+    note: `Cockpit ${sightingType} by ${ANALYST_ID}`
+  });
+  await loadDecayWatchlist();
+  await checkHealth();
+}
+
+async function exportCockpitBundle(kind) {
+  if (!CURRENT_INV) return;
+  const res = await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/export-bundle`, "POST", { kind });
+  document.getElementById("bundleOut").textContent = JSON.stringify(res, null, 2);
+  await checkHealth();
+}
+
+async function loadCaseAudit() {
+  if (!CURRENT_INV) return;
+  const res = await api(`/api/investigations/${encodeURIComponent(CURRENT_INV)}/audit?limit=40`);
+  const box = document.getElementById("auditList");
+  clearNode(box);
+  (res.entries || []).forEach(e => {
+    const row = document.createElement("div");
+    row.className = "node-row";
+    const b = document.createElement("b");
+    b.textContent = `#${e.seq} [${e.event_type}] `;
+    row.appendChild(b);
+    row.appendChild(document.createTextNode(`by ${e.actor} · ${String(e.entry_hash || "").slice(0, 14)}…`));
     box.appendChild(row);
   });
 }
@@ -433,9 +630,15 @@ async function runPocScan() {
 }
 
 function switchTab(name, btn) {
-  ["reality", "exploration", "report", "tools"].forEach(t => document.getElementById("tab-" + t).style.display = t === name ? "block" : "none");
+  ["reality", "cockpit", "exploration", "report", "tools"].forEach(t => document.getElementById("tab-" + t).style.display = t === name ? "block" : "none");
   document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
   btn.classList.add("active");
+  if (name === "cockpit" && CURRENT_INV) {
+    loadAchFlipTest();
+    loadDreamerBatches();
+    loadDecayWatchlist();
+    loadCaseAudit();
+  }
 }
 
 checkHealth();
