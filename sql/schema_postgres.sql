@@ -276,3 +276,42 @@ CREATE TABLE IF NOT EXISTS entity_sightings (
 );
 
 CREATE INDEX IF NOT EXISTS idx_entity_sightings_entity ON entity_sightings (entity_id, observed_at);
+
+-- -----------------------------------------------------------------------------
+-- 10. VENDOR-GRADE UNC INTRUSION-SET CLUSTER LIFECYCLE (CF-087)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS unc_clusters (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    cluster_code        TEXT NOT NULL UNIQUE,
+    status              TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'merged', 'split', 'graduated')),
+    graduated_name      TEXT,
+    motivation          TEXT NOT NULL DEFAULT 'Unknown',
+    summary             TEXT NOT NULL DEFAULT '',
+    metadata            JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS unc_cluster_cases (
+    cluster_id          UUID NOT NULL REFERENCES unc_clusters(id) ON DELETE CASCADE,
+    investigation_id    UUID NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    attached_by         TEXT NOT NULL DEFAULT 'analyst',
+    rationale           TEXT NOT NULL DEFAULT '',
+    attached_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (cluster_id, investigation_id)
+);
+
+CREATE TABLE IF NOT EXISTS unc_cluster_transitions (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source_cluster_id   UUID NOT NULL REFERENCES unc_clusters(id) ON DELETE CASCADE,
+    target_cluster_id   UUID REFERENCES unc_clusters(id) ON DELETE SET NULL,
+    transition_type     TEXT NOT NULL,
+    actor               TEXT NOT NULL DEFAULT 'analyst',
+    rationale           TEXT NOT NULL,
+    overlap_score       DOUBLE PRECISION,
+    evidence_sha256     TEXT NOT NULL,
+    details             JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_unc_transitions_src ON unc_cluster_transitions (source_cluster_id, created_at);

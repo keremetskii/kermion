@@ -409,6 +409,288 @@ class PostgresDualGraphStore:
             )
         return grouped
 
+    # ------------------------------------------------------------------
+    # UNC Intrusion-Set Cluster Lifecycle (CF-087 — Full SQLite Parity)
+    # ------------------------------------------------------------------
+    def create_unc_cluster(
+        self,
+        cluster_code: str,
+        summary: str = "",
+        motivation: str = "Unknown",
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        cid = new_id()
+        now = utcnow_iso()
+        code = cluster_code.strip().upper()
+        meta = dict(metadata or {})
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO unc_clusters
+                    (id, cluster_code, status, graduated_name, motivation, summary, metadata, created_at, updated_at)
+                VALUES (%s, %s, 'active', NULL, %s, %s, %s::jsonb, %s, %s)
+                """,
+                (cid, code, motivation, summary, json.dumps(meta, sort_keys=True), now, now),
+            )
+        self.conn.commit()
+        self.append_audit(
+            event_type="unc_cluster_created",
+            actor="cluster_lifecycle",
+            payload={"cluster_id": cid, "cluster_code": code, "motivation": motivation},
+        )
+        return {
+            "id": cid,
+            "cluster_code": code,
+            "status": "active",
+            "graduated_name": None,
+            "motivation": motivation,
+            "summary": summary,
+            "metadata": meta,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+    def get_unc_cluster(self, cluster_id_or_code: str) -> dict[str, Any] | None:
+        key = cluster_id_or_code.strip()
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id::text, cluster_code, status, graduated_name, motivation, summary,
+                       metadata, created_at::text, updated_at::text
+                FROM unc_clusters
+                WHERE id::text = %s OR UPPER(cluster_code) = UPPER(%s)
+                """,
+                (key, key),
+            )
+            row = cur.fetchone()
+        if not row:
+            return None
+        return {
+            "id": str(row["id"]),
+            "cluster_code": str(row["cluster_code"]),
+            "status": str(row["status"]),
+            "graduated_name": row.get("graduated_name"),
+            "motivation": str(row["motivation"]),
+            "summary": str(row["summary"]),
+            "metadata": dict(_as_json_obj(row.get("metadata")) or {}),
+            "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def list_unc_clusters(self, status: str | None = None) -> list[dict[str, Any]]:
+        with self.conn.cursor() as cur:
+            if status:
+                cur.execute(
+                    """
+                    SELECT id::text, cluster_code, status, graduated_name, motivation, summary,
+                           metadata, created_at::text, updated_at::text
+                    FROM unc_clusters WHERE status = %s ORDER BY created_at ASC
+                    """,
+                    (status,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT id::text, cluster_code, status, graduated_name, motivation, summary,
+                           metadata, created_at::text, updated_at::text
+                    FROM unc_clusters ORDER BY created_at ASC
+                    """
+                )
+            rows = cur.fetchall()
+        return [
+            {
+                "id": str(r["id"]),
+                "cluster_code": str(r["cluster_code"]),
+                "status": str(r["status"]),
+                "graduated_name": r.get("graduated_name"),
+                "motivation": str(r["motivation"]),
+                "summary": str(r["summary"]),
+                "metadata": dict(_as_json_obj(r.get("metadata")) or {}),
+                "created_at": str(r["created_at"]),
+                "updated_at": str(r["updated_at"]),
+            }
+            for r in rows
+        ]
+
+    def attach_case_to_unc_cluster(
+        self,
+        cluster_id: str,
+        investigation_id: str,
+        rationale: str = "",
+        attached_by: str = "analyst",
+    ) -> dict[str, Any]:
+        now = utcnow_iso()
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO unc_cluster_cases (cluster_id, investigation_id, attached_by, rationale, attached_at)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (cluster_id, investigation_id) DO UPDATE SET
+                    attached_by = EXCLUDED.attached_by,
+                    rationale = EXCLUDED.rationale,
+                    attached_at = EXCLUDED.attached_at
+                """,
+                (cluster_id, investigation_id, attached_by, rationale, now),
+            )
+            cur.execute("UPDATE unc_clusters SET updated_at = %s WHERE id = %s", (now, cluster_id))
+        self.conn.commit()
+        return {
+            "cluster_id": cluster_id,
+            "investigation_id": investigation_id,
+            "attached_by": attached_by,
+            "rationale": rationale,
+            "attached_at": now,
+        }
+
+    def detach_case_from_unc_cluster(self, cluster_id: str, investigation_id: str) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM unc_cluster_cases WHERE cluster_id = %s AND investigation_id = %s",
+                (cluster_id, investigation_id),
+            )
+            cur.execute("UPDATE unc_clusters SET updated_at = %s WHERE id = %s", (utcnow_iso(), cluster_id))
+        self.conn.commit()
+
+    def get_unc_cluster_case_ids(self, cluster_id: str) -> list[str]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT investigation_id::text FROM unc_cluster_cases WHERE cluster_id = %s ORDER BY attached_at ASC",
+                (cluster_id,),
+            )
+            rows = cur.fetchall()
+        return [str(r["investigation_id"]) for r in rows]
+
+    def update_unc_cluster_state(
+        self,
+        cluster_id: str,
+        status: str,
+        graduated_name: str | None = None,
+        metadata_patch: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        existing = self.get_unc_cluster(cluster_id)
+        if not existing:
+            raise ValueError(f"UNC cluster '{cluster_id}' not found.")
+        merged_meta = {**existing["metadata"], **(metadata_patch or {})}
+        grad = graduated_name if graduated_name is not None else existing["graduated_name"]
+        now = utcnow_iso()
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE unc_clusters
+                SET status = %s, graduated_name = %s, metadata = %s::jsonb, updated_at = %s
+                WHERE id = %s
+                """,
+                (status, grad, json.dumps(merged_meta, sort_keys=True), now, existing["id"]),
+            )
+        self.conn.commit()
+        updated = self.get_unc_cluster(existing["id"])
+        assert updated is not None
+        return updated
+
+    def record_unc_transition(
+        self,
+        source_cluster_id: str,
+        transition_type: str,
+        rationale: str,
+        actor: str = "analyst",
+        target_cluster_id: str | None = None,
+        overlap_score: float | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        tid = new_id()
+        now = utcnow_iso()
+        det = dict(details or {})
+        canonical = json.dumps(
+            {
+                "source_cluster_id": source_cluster_id,
+                "target_cluster_id": target_cluster_id,
+                "transition_type": transition_type,
+                "actor": actor,
+                "rationale": rationale,
+                "overlap_score": overlap_score,
+                "details": det,
+                "created_at": now,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        ev_sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO unc_cluster_transitions
+                    (id, source_cluster_id, target_cluster_id, transition_type, actor,
+                     rationale, overlap_score, evidence_sha256, details, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                """,
+                (
+                    tid,
+                    source_cluster_id,
+                    target_cluster_id,
+                    transition_type,
+                    actor,
+                    rationale,
+                    overlap_score,
+                    ev_sha,
+                    json.dumps(det, sort_keys=True),
+                    now,
+                ),
+            )
+        self.conn.commit()
+        self.append_audit(
+            event_type=f"unc_cluster_{transition_type}",
+            actor=actor,
+            payload={
+                "transition_id": tid,
+                "source_cluster_id": source_cluster_id,
+                "target_cluster_id": target_cluster_id,
+                "overlap_score": overlap_score,
+                "evidence_sha256": ev_sha,
+                "rationale": rationale,
+            },
+        )
+        return {
+            "id": tid,
+            "source_cluster_id": source_cluster_id,
+            "target_cluster_id": target_cluster_id,
+            "transition_type": transition_type,
+            "actor": actor,
+            "rationale": rationale,
+            "overlap_score": overlap_score,
+            "evidence_sha256": ev_sha,
+            "details": det,
+            "created_at": now,
+        }
+
+    def get_unc_transitions(self, cluster_id: str) -> list[dict[str, Any]]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id::text, source_cluster_id::text, target_cluster_id::text, transition_type,
+                       actor, rationale, overlap_score, evidence_sha256, details, created_at::text
+                FROM unc_cluster_transitions
+                WHERE source_cluster_id = %s OR target_cluster_id = %s
+                ORDER BY created_at ASC
+                """,
+                (cluster_id, cluster_id),
+            )
+            rows = cur.fetchall()
+        return [
+            {
+                "id": str(r["id"]),
+                "source_cluster_id": str(r["source_cluster_id"]),
+                "target_cluster_id": str(r["target_cluster_id"]) if r.get("target_cluster_id") else None,
+                "transition_type": str(r["transition_type"]),
+                "actor": str(r["actor"]),
+                "rationale": str(r["rationale"]),
+                "overlap_score": float(r["overlap_score"]) if r.get("overlap_score") is not None else None,
+                "evidence_sha256": str(r["evidence_sha256"]),
+                "details": dict(_as_json_obj(r.get("details")) or {}),
+                "created_at": str(r["created_at"]),
+            }
+            for r in rows
+        ]
+
     def add_relationship(
         self,
         source_entity_id: str,
