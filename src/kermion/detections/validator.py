@@ -252,9 +252,13 @@ def evaluate_sigma_unit_tests(
     rule = parse_simple_sigma_yaml(yaml_text)
 
     def _matches(event: dict[str, Any]) -> bool:
-        for sel_name, fields in rule.selections.items():
-            if sel_name.startswith("filter"):
-                continue
+        non_filter = [(sn, flds) for sn, flds in rule.selections.items() if not sn.startswith("filter")]
+        if not non_filter:
+            return False
+        cond_low = rule.condition.lower()
+        require_all = (" and " in cond_low or "all of " in cond_low) and (" or " not in cond_low)
+        matched_count = 0
+        for sel_name, fields in non_filter:
             sel_ok = True
             for field_mod, vals in fields.items():
                 parts = field_mod.split("|")
@@ -274,8 +278,10 @@ def evaluate_sigma_unit_tests(
                     sel_ok = False
                     break
             if sel_ok:
-                return True
-        return False
+                matched_count += 1
+                if not require_all:
+                    return True
+        return require_all and (matched_count == len(non_filter))
 
     pos_hits = sum(1 for ev in positive_events if _matches(ev))
     neg_fps = sum(1 for ev in negative_events if _matches(ev))

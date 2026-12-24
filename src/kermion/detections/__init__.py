@@ -1,5 +1,10 @@
 """Detection Engineering Validation, Transpilation (SPL/KQL/ES|QL) & Goodware FP Gate."""
 
+from .pr_packager import (
+    DetectionPRBundleResult,
+    DetectionPRPackager,
+    SigmaPRArtifact,
+)
 from .validator import (
     DetectionValidationResult,
     SigmaRuleStruct,
@@ -12,7 +17,10 @@ from .validator import (
 )
 
 __all__ = [
+    "DetectionPRBundleResult",
+    "DetectionPRPackager",
     "DetectionValidationResult",
+    "SigmaPRArtifact",
     "SigmaRuleStruct",
     "UnitTestResult",
     "compile_sigma_to_queries",
