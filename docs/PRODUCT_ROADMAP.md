@@ -115,7 +115,7 @@ Each goal maps directly to one or more practitioner pain points above and keeps 
 ### Goal 5 (`v0.8.0 → v1.0.0` · Sprints 23–25): Team Scale, Interactive Case Cockpit & Frontier AI v2
 *Solves **Enterprise Multi-Analyst Collaboration** and cements **Frontier AI Threat Intelligence Leadership**.*
 
-1. **`CF-093` — Multi-Analyst PostgreSQL 16 Team Mode & Interactive Case Cockpit:**
+1. **`CF-093` — Multi-Analyst PostgreSQL 16 Team Mode & Interactive Case Cockpit (`COMPLETED in v0.8.0`):**
    - Live Dockerized PostgreSQL 16 integration & concurrency stress test in CI; per-analyst identity attribution in `audit_ledger`; upgraded local **Case Cockpit UI** (`web/app.py`) letting analysts inspect the live Dual-Graph alongside Claude Code / Gemini CLI with 1-click **Approve Dreamer Proposal**, **Retract Receipt**, **Verify ACH Flip-Test**, and **Export Bundle** buttons.
 2. **`CF-094` — Streaming Frontier AI Misuse & Enterprise AI Gateway Policy Compiler:**
    - Sliding/tumbling windowed streaming mode for `MisuseTrajectoryEngine` + `DuckDBTelemetryHunter`, plus closed-loop mitigation export directly into enterprise AI Gateway guardrail configs (rate limits, stateful capability gates, Sybil watchlist feeds).

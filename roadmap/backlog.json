@@ -1,6 +1,6 @@
 {
   "project": "Kermion (ARTEX for CTI)",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "updated_at": "2026-12-24",
   "epics": [
     {
@@ -1030,7 +1030,7 @@
       "epic": "E10",
       "title": "Multi-Analyst PostgreSQL 16 Live Team Mode & Interactive Case Cockpit UI (1-click Retract, Approve Dreamer, ACH Flip-Test & Live Graph)",
       "phase": "v0.8",
-      "status": "next_up",
+      "status": "done",
       "priority": "P1",
       "data_mode": "Local/Docker",
       "module": "src/kermion/web/ + src/kermion/storage_pg.py"

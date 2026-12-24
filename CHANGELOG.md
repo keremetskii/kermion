@@ -2,6 +2,19 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.8.0] - 2026-12-24
+
+**Multi-Analyst Team Mode & Interactive Case Cockpit UI (`Goal 5A / CF-093`).** Enables concurrent multi-analyst case collaboration with linearizable SHA-256 hash-chained audit attribution and an air-gapped 1-click Case Cockpit alongside Claude Code / Gemini CLI.
+
+### Added
+- **Multi-Analyst Concurrency & Linearizable Audit Ledger (`src/kermion/storage.py`, `src/kermion/storage_pg.py`, `src/kermion/dreamer.py`, `src/kermion/engine.py`):**
+  - Enabled SQLite WAL mode (`PRAGMA journal_mode=WAL; busy_timeout=5000`), `check_same_thread=False`, and `threading.RLock()` around writes/audit chain appends in `DualGraphStore`.
+  - Added PostgreSQL `pg_advisory_xact_lock` serialization in `PostgresDualGraphStore.append_audit()` for multi-worker hash-chain linearizability, plus 100%-parity `list_audit_entries(investigation_id, limit)` across SQLite & PostgreSQL 16.
+  - Added per-analyst `actor` attribution to `engine.inject_hint`, `pause`, `resume`, and optional `materialize_claim=True` to `DreamerReflector.promote_proposal` (converting explicitly approved Dreamer proposals into attributed `CLAIM` exploration nodes without violating the tool-free staging boundary).
+- **Interactive Case Cockpit API & Air-Gapped UI (`src/kermion/web/app.py`, `src/kermion/web/templates/console.html`, `src/kermion/cli.py`, `tests/test_team_mode_and_case_cockpit.py`):**
+  - `create_app()` now supports both WAL-mode SQLite and shared PostgreSQL 16 DSNs (`kermion serve --db postgresql://...`) with `threaded=True` and sanitized `X-Kermion-Analyst` team attribution.
+  - Added 1-click Cockpit APIs & DOM-safe (zero `innerHTML`, zero external CDN) UI controls for **Retract Receipt**, **Dreamer Reflect & Approve/Reject**, **ACH Leave-One-Out Flip-Test**, **IOC Decay Watchlist & 1-Click Positive/FP Sightings**, **Verified ZIP / Detection PR / NIS2 24h Sanitized Export**, and live **Team Audit Trail**.
+
 ## [0.7.0] - 2026-12-24
 
 **Org Digital Twin RFI Automation, Dual-Audience CISO/SOC Briefs & Bell-LaPadula TLP Downgrade / NIS2 Redactor (`Goal 4`).** Closes the CISO "value-influence gap" and regulatory/ISAC sharing friction with mathematically verified zero-leak TLP downgrade redaction.
