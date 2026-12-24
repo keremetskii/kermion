@@ -425,3 +425,62 @@ def test_invariant_5_zip_bundle_tamper_sensitivity_and_nonce_quarantine_fuzz(tmp
         assert "</system>" not in inner.lower()
         assert "\u202e" not in inner
         assert "\u2066" not in inner
+
+
+# =============================================================================
+# INVARIANT 6: Bell-LaPadula TLP Downgrade Redaction (Zero Leaks Across 8 Encodings)
+# =============================================================================
+def test_invariant_6_tlp_downgrade_redactor_zero_leaks_across_8_encodings_fuzz() -> None:
+    """For 100 randomized adversarial trials injecting victim tokens across all 8 encodings
+    (plaintext, upper, defanged, URL, double-URL, std/urlsafe Base64, hex, zero-width Unicode)
+    plus RFC1918 IPs, downgrading AMBER/RED -> CLEAR MUST achieve 0 residual leaks."""
+    from kermion.reporting.redactor import BellLaPadulaRedactor
+    import json
+    import urllib.parse
+
+    rng = random.Random(20261228)
+    for trial in range(100):
+        victim_host = f"fin-srv-{rng.randint(10, 999)}.acme-{trial}.internal"
+        victim_email = f"cfo.user{trial}@acme-bank.example"
+        ticket_id = f"INC-SECRET-{rng.randint(10000, 99999)}"
+        rfc_ip = f"10.{rng.randint(1, 250)}.{rng.randint(1, 250)}.{rng.randint(1, 250)}"
+
+        tokens = [victim_host, victim_email, ticket_id, rfc_ip]
+        redactor = BellLaPadulaRedactor(tokens, source_tlp=TLPLevel.RED)
+
+        chosen = rng.choice(tokens)
+        mode = rng.choice(
+            ["plain", "upper", "defang", "url", "double_url", "b64_std", "b64_url", "hex", "zerowidth"]
+        )
+        if mode == "plain":
+            mut = chosen
+        elif mode == "upper":
+            mut = chosen.upper()
+        elif mode == "defang":
+            mut = chosen.replace(".", "[.]").replace("@", "[@]")
+        elif mode == "url":
+            mut = urllib.parse.quote(chosen, safe="")
+        elif mode == "double_url":
+            mut = urllib.parse.quote(urllib.parse.quote(chosen, safe=""), safe="")
+        elif mode == "b64_std":
+            mut = base64.b64encode(chosen.encode("utf-8")).decode("ascii").rstrip("=")
+        elif mode == "b64_url":
+            mut = base64.urlsafe_b64encode(chosen.upper().encode("utf-8")).decode("ascii")
+        elif mode == "hex":
+            mut = chosen.encode("utf-8").hex()
+        else:
+            mut = chosen[:3] + "\u200b\ufeff" + chosen[3:]
+
+        hostile_bundle = {
+            "summary": f"Compromised host {mut} observed alongside {rfc_ip}",
+            "facts": [f"Ticket {ticket_id} alerted on {victim_email}"],
+        }
+        sanitized, count = redactor.redact_obj(hostile_bundle)
+        assert count >= 1
+        ok, leaks = redactor.verify_zero_residual_leaks(sanitized, TLPLevel.CLEAR)
+        assert ok is True, f"Trial {trial} ({mode}) leaked sensitive value: {leaks}"
+        blob = json.dumps(sanitized)
+        assert rfc_ip not in blob
+        assert ticket_id not in blob
+        assert victim_email not in blob
+        assert victim_host not in blob
