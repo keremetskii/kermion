@@ -26,6 +26,7 @@ from typing import Any
 
 from .ach import ACHEngine, ACHEvidenceItem, ACHHypothesis
 from .aliases import AliasResolver
+from .clusters import UNCClusterManager
 from .connectors.tier1_osint import build_all_configured_connectors
 from .decay import IOCDecayEngine
 from .detections.pr_packager import DetectionPRPackager
@@ -76,7 +77,7 @@ from .tradecraft import TradecraftPlaybookLibrary
 from .vti.poc_vetter import FakePoCScanner
 
 
-SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.5.5"}
+SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.6.0"}
 
 # Progressive Tool Disclosure profiles (CF-082, inspired by ARTEX toolcatalog.go + toolrag.go):
 # Cuts Turn-0 MCP schema context tax by ~65% when paired with commercial GTIG/SIEM/OpenCTI MCPs.
@@ -120,6 +121,9 @@ TOOLSET_PROFILES: dict[str, frozenset[str] | None] = {
             "record_ioc_sighting",
             "sync_tip_pull",
             "sync_tip_push",
+            "manage_unc_cluster",
+            "diff_cluster_profile",
+            "translate_vendor_alias",
             "discover_kermion_tools",
         }
     ),
@@ -924,6 +928,61 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
+    {
+        "name": "manage_unc_cluster",
+        "description": "Manage vendor-grade living UNC intrusion-set clusters across multiple cases (create, list, attach, profile, score_overlap with weighted Diamond anti-commodity-conflation gate, audited merge, split, and graduate UNC -> APT/FIN).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["create", "list", "attach", "profile", "score_overlap", "merge", "split", "graduate"],
+                },
+                "cluster_code": {"type": "string", "description": "Cluster code or UUID (e.g. 'UNC-1001')."},
+                "secondary_cluster_code": {"type": "string", "description": "Second cluster code/UUID for score_overlap or merge."},
+                "investigation_id": {"type": "string", "description": "Investigation ID for attach."},
+                "investigation_ids": {"type": "array", "items": {"type": "string"}, "description": "Investigation IDs for create or split."},
+                "new_cluster_code": {"type": "string", "description": "Child cluster code for split."},
+                "graduated_name": {"type": "string", "description": "Formal APT/FIN designation for graduate."},
+                "summary": {"type": "string"},
+                "motivation": {"type": "string", "default": "Unknown"},
+                "rationale": {"type": "string", "default": ""},
+                "actor": {"type": "string", "default": "analyst"},
+                "execute": {"type": "boolean", "default": False, "description": "For merge: False=dry-run proposal, True=execute audited merge."},
+                "force": {"type": "boolean", "default": False},
+                "status_filter": {"type": "string", "enum": ["active", "merged", "split", "graduated"]},
+            },
+            "required": ["action"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "diff_cluster_profile",
+        "description": "'Git Diff for Threat Actors': compute provenance-linked semantic deltas (new/retired dedicated IPs, domains, ASNs, certs, JA4, malware, TTPs, CVEs, target sectors) across a living UNC cluster's evolution.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cluster_code": {"type": "string"},
+                "baseline_case_ids": {"type": "array", "items": {"type": "string"}},
+                "current_case_ids": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["cluster_code"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "translate_vendor_alias",
+        "description": "Translate threat actor or malware names across Vendor Babel (GTIG/Mandiant <-> Microsoft <-> CrowdStrike <-> Unit 42 <-> ESET <-> MITRE ATT&CK) while preserving non-transitive vendor scope notes and anti-flattening warnings.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Actor or malware name (e.g. 'Volt Typhoon', 'UNC3944', 'Midnight Blizzard', 'APT44', 'Salt Typhoon')."},
+                "target_vendor": {"type": "string", "description": "Optional target vendor (e.g. 'Microsoft', 'CrowdStrike', 'GTIG', 'Unit 42', 'ESET')."},
+            },
+            "required": ["name"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 
@@ -1003,6 +1062,7 @@ class KermionMCPServer:
         self.decay_engine = IOCDecayEngine()
         self.tip_bridge = OpenCTIMISPBridge(decay_engine=self.decay_engine)
         self.pr_packager = DetectionPRPackager(decay_engine=self.decay_engine)
+        self.unc_clusters = UNCClusterManager(store=store)
 
     def _is_tlp_visible(self, item_tlp: TLPLevel) -> bool:
         return TLP_RANK[item_tlp] <= TLP_RANK[self.tlp_max]
@@ -2388,6 +2448,107 @@ class KermionMCPServer:
                 as_of_utc=as_of,
             )
             return self._ok(pr_res.to_dict(include_files=bool(args.get("include_files", False))))
+
+        if name == "manage_unc_cluster":
+            act = str(args["action"]).strip().lower()
+            actor = str(args.get("actor") or "analyst")
+            if act == "list":
+                st = str(args["status_filter"]) if args.get("status_filter") else None
+                rows = self.store.list_unc_clusters(status=st)
+                for r in rows:
+                    r["case_ids"] = self.store.get_unc_cluster_case_ids(r["id"])
+                return self._ok({"count": len(rows), "clusters": rows})
+            if act == "create":
+                iids = [str(x) for x in (args.get("investigation_ids") or [])]
+                for iid in iids:
+                    inv = self.store.get_investigation(iid)
+                    if not inv or not self._is_tlp_visible(inv.tlp_level):
+                        return self._err(f"Investigation '{iid}' not found or blocked by TLP ceiling.")
+                out_c = self.unc_clusters.create_cluster(
+                    cluster_code=str(args["cluster_code"]) if args.get("cluster_code") else None,
+                    summary=str(args.get("summary") or ""),
+                    motivation=str(args.get("motivation") or "Unknown"),
+                    investigation_ids=iids,
+                    actor=actor,
+                )
+                return self._ok(out_c)
+            if act == "attach":
+                iid = str(args["investigation_id"])
+                inv = self.store.get_investigation(iid)
+                if not inv or not self._is_tlp_visible(inv.tlp_level):
+                    return self._err("Investigation not found or blocked by TLP ceiling.")
+                return self._ok(
+                    self.unc_clusters.attach_investigation(
+                        str(args["cluster_code"]),
+                        iid,
+                        rationale=str(args.get("rationale") or ""),
+                        actor=actor,
+                    )
+                )
+            if act == "profile":
+                snap = self.unc_clusters.capture_profile_snapshot(str(args["cluster_code"]))
+                cl = self.store.get_unc_cluster(str(args["cluster_code"]))
+                assert cl is not None
+                return self._ok(
+                    {
+                        "cluster": cl,
+                        "profile": snap.to_dict(),
+                        "transitions": self.store.get_unc_transitions(cl["id"]),
+                    }
+                )
+            if act == "score_overlap":
+                ov = self.unc_clusters.score_overlap(
+                    str(args["cluster_code"]),
+                    str(args["secondary_cluster_code"]),
+                )
+                return self._ok(ov.to_dict())
+            if act == "merge":
+                return self._ok(
+                    self.unc_clusters.propose_cluster_merge(
+                        str(args["cluster_code"]),
+                        str(args["secondary_cluster_code"]),
+                        rationale=str(args.get("rationale") or "Weighted Diamond overlap merge"),
+                        actor=actor,
+                        execute=bool(args.get("execute", False)),
+                        force=bool(args.get("force", False)),
+                    )
+                )
+            if act == "split":
+                return self._ok(
+                    self.unc_clusters.split_cluster(
+                        str(args["cluster_code"]),
+                        split_investigation_ids=[str(x) for x in (args.get("investigation_ids") or [])],
+                        new_cluster_code=str(args["new_cluster_code"]),
+                        rationale=str(args.get("rationale") or "Divergent tradecraft split"),
+                        actor=actor,
+                        summary=str(args.get("summary") or ""),
+                    )
+                )
+            if act == "graduate":
+                return self._ok(
+                    self.unc_clusters.graduate_cluster(
+                        str(args["cluster_code"]),
+                        graduated_name=str(args["graduated_name"]),
+                        rationale=str(args.get("rationale") or "Corroborated multi-case graduation"),
+                        actor=actor,
+                        force=bool(args.get("force", False)),
+                    )
+                )
+            return self._err(f"Unknown manage_unc_cluster action: {act}")
+
+        if name == "diff_cluster_profile":
+            b_ids = [str(x) for x in args["baseline_case_ids"]] if args.get("baseline_case_ids") else None
+            c_ids = [str(x) for x in args["current_case_ids"]] if args.get("current_case_ids") else None
+            diff = self.unc_clusters.diff_cluster_evolution(
+                str(args["cluster_code"]),
+                baseline_case_ids=b_ids,
+                current_case_ids=c_ids,
+            )
+            return self._ok({**diff.to_dict(), "markdown": diff.to_markdown()})
+
+        if name == "translate_vendor_alias":
+            tv = str(args["target_vendor"]) if args.get("target_vendor") else None
+            return self._ok(self.alias_resolver.translate_vendor_babel(str(args["name"]), target_vendor=tv))
 
         return self._err(f"Unknown tool: {name}")
 

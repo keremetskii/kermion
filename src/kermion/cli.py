@@ -654,7 +654,7 @@ def trace_scan_cmd(trace_file: str, out: str | None, db: str | None) -> None:
 @click.option(
     "--track",
     type=click.Choice(
-        ["all", "prompt_injection", "ioc_extraction", "pivot_hygiene", "replay", "sidecar_ablation", "misuse_evasion", "external_noisy"]
+        ["all", "prompt_injection", "ioc_extraction", "pivot_hygiene", "replay", "sidecar_ablation", "misuse_evasion", "unc_clustering", "external_noisy"]
     ),
     default="all",
     help="Evaluation track to execute.",
@@ -769,6 +769,24 @@ def eval_cmd(track: str, profile: str, stage2_llm: str | None, fmt: str, out: st
             click.echo(rendered)
         tier2 = next((t for t in rep_f.tiers if t.tier_id == "tier2_cross_account_sharding"), None)
         if tier2 is None or tier2.fpr_hard_negatives > 0.0 or tier2.recall_r1_to_r5 < 0.90:
+            raise SystemExit(1)
+        return
+
+    if track == "unc_clustering":
+        import json as _json
+
+        from .evals import run_unc_clustering_benchmark
+
+        rep_g = run_unc_clustering_benchmark()
+        rendered = _json.dumps(rep_g.to_dict(), indent=2, ensure_ascii=False) if fmt == "json" else rep_g.to_markdown()
+        if out:
+            out_path = Path(out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered, encoding="utf-8")
+            click.echo(f"Wrote Track G UNC clustering scorecard -> {out_path.resolve()}")
+        else:
+            click.echo(rendered)
+        if rep_g.valid_merge_precision < 1.0 or rep_g.false_merge_rate > 0.0:
             raise SystemExit(1)
         return
 
@@ -1865,6 +1883,75 @@ def export_detection_pr_cmd(
             existing_rules_dir=existing_rules_dir,
         )
         click.echo(_json.dumps(res.to_dict(include_files=False), indent=2, ensure_ascii=False))
+    finally:
+        store.close()
+
+
+@main.command("vendor-alias")
+@click.argument("name")
+@click.option("--vendor", "target_vendor", default=None, help="Optional target vendor (Microsoft, CrowdStrike, GTIG, Unit 42, ESET).")
+def vendor_alias_cmd(name: str, target_vendor: str | None) -> None:
+    """Translate threat actor/malware names across Vendor Babel preserving non-transitive scope notes (CF-088)."""
+    import json as _json
+
+    from .aliases import AliasResolver
+
+    click.echo(_json.dumps(AliasResolver().translate_vendor_babel(name, target_vendor=target_vendor), indent=2, ensure_ascii=False))
+
+
+@main.group("unc-cluster")
+def unc_cluster_group() -> None:
+    """Manage Vendor-Grade UNC Intrusion-Set Clusters, Weighted Diamond Overlaps & Semantic Diffs (CF-087, CF-089)."""
+
+
+@unc_cluster_group.command("create")
+@click.option("--code", "cluster_code", default=None, help="Cluster code (auto-generates UNC-xxxx if omitted).")
+@click.option("--summary", default="")
+@click.option("--motivation", default="Unknown")
+@click.option("--case", "cases", multiple=True, help="Initial investigation ID(s) to attach.")
+@click.option("--db", default=str(DEFAULT_DB))
+def unc_create_cmd(cluster_code: str | None, summary: str, motivation: str, cases: tuple[str, ...], db: str) -> None:
+    import json as _json
+    from .clusters import UNCClusterManager
+
+    store = DualGraphStore(db)
+    try:
+        res = UNCClusterManager(store).create_cluster(
+            cluster_code=cluster_code, summary=summary, motivation=motivation, investigation_ids=list(cases)
+        )
+        click.echo(_json.dumps(res, indent=2, ensure_ascii=False))
+    finally:
+        store.close()
+
+
+@unc_cluster_group.command("overlap")
+@click.argument("cluster_a")
+@click.argument("cluster_b")
+@click.option("--db", default=str(DEFAULT_DB))
+def unc_overlap_cmd(cluster_a: str, cluster_b: str, db: str) -> None:
+    import json as _json
+    from .clusters import UNCClusterManager
+
+    store = DualGraphStore(db)
+    try:
+        ov = UNCClusterManager(store).score_overlap(cluster_a, cluster_b)
+        click.echo(_json.dumps(ov.to_dict(), indent=2, ensure_ascii=False))
+    finally:
+        store.close()
+
+
+@unc_cluster_group.command("diff")
+@click.argument("cluster_code")
+@click.option("--db", default=str(DEFAULT_DB))
+@click.option("--json-out", is_flag=True)
+def unc_diff_cmd(cluster_code: str, db: str, json_out: bool) -> None:
+    import json as _json
+    from .clusters import UNCClusterManager
+
+    store = DualGraphStore(db)
+    try:
+        diff = UNCClusterManager(store).diff_cluster_evolution(cluster_code)
+        click.echo(_json.dumps(diff.to_dict(), indent=2, ensure_ascii=False) if json_out else diff.to_markdown())
     finally:
         store.close()
 
