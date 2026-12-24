@@ -12,6 +12,7 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Any
 
 from .models import (
@@ -226,15 +227,22 @@ class DualGraphStore:
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:
         self.db_path = str(db_path)
+        self._lock = threading.RLock()
         if self.db_path != ":memory:":
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.db_path)
+        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
-        self.conn.executescript(SQLITE_SCHEMA)
-        self.conn.commit()
+        with self._lock:
+            if self.db_path != ":memory:":
+                self.conn.execute("PRAGMA journal_mode=WAL;")
+                self.conn.execute("PRAGMA synchronous=NORMAL;")
+                self.conn.execute("PRAGMA busy_timeout=5000;")
+            self.conn.executescript(SQLITE_SCHEMA)
+            self.conn.commit()
 
     def close(self) -> None:
-        self.conn.close()
+        with self._lock:
+            self.conn.close()
 
     # ------------------------------------------------------------------
     # Investigations
@@ -481,28 +489,29 @@ class DualGraphStore:
         obs = observed_at or now
         stype = str(sighting_type or "positive").strip().lower()
         conf = max(0, min(100, int(confidence)))
-        self.conn.execute(
-            """
-            INSERT INTO entity_sightings
-                (id, entity_id, investigation_id, sighting_type, source_name, confidence, note, observed_at, recorded_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (sid, entity_id, investigation_id, stype, source_name, conf, note, obs, now),
-        )
-        self.conn.commit()
-        self.append_audit(
-            event_type="entity_sighting_recorded",
-            actor=source_name,
-            payload={
-                "sighting_id": sid,
-                "entity_id": entity_id,
-                "sighting_type": stype,
-                "confidence": conf,
-                "observed_at": obs,
-                "note": note or "",
-            },
-            investigation_id=investigation_id,
-        )
+        with self._lock:
+            self.conn.execute(
+                """
+                INSERT INTO entity_sightings
+                    (id, entity_id, investigation_id, sighting_type, source_name, confidence, note, observed_at, recorded_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (sid, entity_id, investigation_id, stype, source_name, conf, note, obs, now),
+            )
+            self.conn.commit()
+            self.append_audit(
+                event_type="entity_sighting_recorded",
+                actor=source_name,
+                payload={
+                    "sighting_id": sid,
+                    "entity_id": entity_id,
+                    "sighting_type": stype,
+                    "confidence": conf,
+                    "observed_at": obs,
+                    "note": note or "",
+                },
+                investigation_id=investigation_id,
+            )
         return {
             "id": sid,
             "entity_id": entity_id,
@@ -944,38 +953,39 @@ class DualGraphStore:
         retracted_by: str = "analyst",
     ) -> dict[str, Any] | None:
         """Non-destructively retract an immutable EvidenceReceipt via append-only tombstone + audit log."""
-        row = self.conn.execute(
-            "SELECT id, investigation_id, source_name, content_sha256 FROM evidence_receipts WHERE id = ? OR id LIKE ? LIMIT 1",
-            (receipt_id, f"{receipt_id}%"),
-        ).fetchone()
-        if not row:
-            return None
-        full_id = str(row["id"])
-        inv_id = str(row["investigation_id"])
-        now = utcnow_iso()
-        self.conn.execute(
-            """
-            INSERT INTO receipt_retractions (receipt_id, investigation_id, reason, retracted_by, retracted_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(receipt_id) DO UPDATE SET
-                reason = excluded.reason,
-                retracted_by = excluded.retracted_by,
-                retracted_at = excluded.retracted_at
-            """,
-            (full_id, inv_id, reason, retracted_by, now),
-        )
-        self.conn.commit()
-        self.append_audit(
-            event_type="evidence_receipt_retracted",
-            actor=retracted_by,
-            payload={
-                "receipt_id": full_id,
-                "source_name": row["source_name"],
-                "content_sha256": row["content_sha256"],
-                "reason": reason,
-            },
-            investigation_id=inv_id,
-        )
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT id, investigation_id, source_name, content_sha256 FROM evidence_receipts WHERE id = ? OR id LIKE ? LIMIT 1",
+                (receipt_id, f"{receipt_id}%"),
+            ).fetchone()
+            if not row:
+                return None
+            full_id = str(row["id"])
+            inv_id = str(row["investigation_id"])
+            now = utcnow_iso()
+            self.conn.execute(
+                """
+                INSERT INTO receipt_retractions (receipt_id, investigation_id, reason, retracted_by, retracted_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(receipt_id) DO UPDATE SET
+                    reason = excluded.reason,
+                    retracted_by = excluded.retracted_by,
+                    retracted_at = excluded.retracted_at
+                """,
+                (full_id, inv_id, reason, retracted_by, now),
+            )
+            self.conn.commit()
+            self.append_audit(
+                event_type="evidence_receipt_retracted",
+                actor=retracted_by,
+                payload={
+                    "receipt_id": full_id,
+                    "source_name": row["source_name"],
+                    "content_sha256": row["content_sha256"],
+                    "reason": reason,
+                },
+                investigation_id=inv_id,
+            )
         return {
             "receipt_id": full_id,
             "investigation_id": inv_id,
@@ -1406,27 +1416,72 @@ class DualGraphStore:
         payload: dict[str, Any],
         investigation_id: str | None = None,
     ) -> str:
-        last = self.conn.execute("SELECT entry_hash FROM audit_ledger ORDER BY seq DESC LIMIT 1").fetchone()
-        prev_hash = last["entry_hash"] if last else GENESIS_HASH
-        recorded_at = utcnow_iso()
-        payload_json = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        with self._lock:
+            last = self.conn.execute("SELECT entry_hash FROM audit_ledger ORDER BY seq DESC LIMIT 1").fetchone()
+            prev_hash = last["entry_hash"] if last else GENESIS_HASH
+            recorded_at = utcnow_iso()
+            payload_json = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
-        preimage = f"{prev_hash}|{investigation_id or ''}|{event_type}|{actor}|{payload_json}|{recorded_at}"
-        entry_hash = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+            preimage = f"{prev_hash}|{investigation_id or ''}|{event_type}|{actor}|{payload_json}|{recorded_at}"
+            entry_hash = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
 
-        self.conn.execute(
-            """
-            INSERT INTO audit_ledger (investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at),
-        )
-        self.conn.commit()
-        return entry_hash
+            self.conn.execute(
+                """
+                INSERT INTO audit_ledger (investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at),
+            )
+            self.conn.commit()
+            return entry_hash
+
+    def list_audit_entries(
+        self,
+        investigation_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """List recent hash-chained audit ledger entries (newest first) for team attribution."""
+        cap = max(1, min(500, int(limit)))
+        with self._lock:
+            if investigation_id:
+                rows = self.conn.execute(
+                    """
+                    SELECT seq, investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at
+                    FROM audit_ledger
+                    WHERE investigation_id = ?
+                    ORDER BY seq DESC
+                    LIMIT ?
+                    """,
+                    (investigation_id, cap),
+                ).fetchall()
+            else:
+                rows = self.conn.execute(
+                    """
+                    SELECT seq, investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at
+                    FROM audit_ledger
+                    ORDER BY seq DESC
+                    LIMIT ?
+                    """,
+                    (cap,),
+                ).fetchall()
+        return [
+            {
+                "seq": int(r["seq"]),
+                "investigation_id": str(r["investigation_id"]) if r["investigation_id"] else None,
+                "event_type": str(r["event_type"]),
+                "actor": str(r["actor"]),
+                "payload": json.loads(r["payload_json"]),
+                "prev_hash": str(r["prev_hash"]),
+                "entry_hash": str(r["entry_hash"]),
+                "recorded_at": str(r["recorded_at"]),
+            }
+            for r in rows
+        ]
 
     def verify_audit_chain(self) -> tuple[bool, int, str]:
         """Cryptographically verify the entire append-only audit chain."""
-        rows = self.conn.execute("SELECT * FROM audit_ledger ORDER BY seq ASC").fetchall()
+        with self._lock:
+            rows = self.conn.execute("SELECT * FROM audit_ledger ORDER BY seq ASC").fetchall()
         expected_prev = GENESIS_HASH
         for row in rows:
             if row["prev_hash"] != expected_prev:

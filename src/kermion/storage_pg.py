@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import threading
 from typing import Any
 
 from .models import (
@@ -62,6 +63,7 @@ class PostgresDualGraphStore:
         conn: Any | None = None,
     ) -> None:
         self.dsn = dsn
+        self._lock = threading.RLock()
         if conn is not None:
             self.conn = conn
         else:
@@ -1353,24 +1355,74 @@ class PostgresDualGraphStore:
         payload: dict[str, Any],
         investigation_id: str | None = None,
     ) -> str:
-        with self.conn.cursor() as cur:
-            cur.execute("SELECT entry_hash FROM audit_ledger ORDER BY seq DESC LIMIT 1")
-            last = cur.fetchone()
-            prev_hash = str(last["entry_hash"]) if last else GENESIS_HASH
-            recorded_at = utcnow_iso()
-            payload_json = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-            preimage = f"{prev_hash}|{investigation_id or ''}|{event_type}|{actor}|{payload_json}|{recorded_at}"
-            entry_hash = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
-            cur.execute(
-                """
-                INSERT INTO audit_ledger
-                    (investigation_id, event_type, actor, payload, payload_canonical, prev_hash, entry_hash, recorded_at)
-                VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s, %s)
-                """,
-                (investigation_id, event_type, actor, payload_json, payload_json, prev_hash, entry_hash, recorded_at),
-            )
-        self.conn.commit()
-        return entry_hash
+        with self._lock:
+            with self.conn.cursor() as cur:
+                # Serialize concurrent multi-worker / multi-analyst writes for hash-chain linearizability
+                cur.execute("SELECT pg_advisory_xact_lock(75432109)")
+                cur.execute("SELECT entry_hash FROM audit_ledger ORDER BY seq DESC LIMIT 1")
+                last = cur.fetchone()
+                prev_hash = str(last["entry_hash"]) if last else GENESIS_HASH
+                recorded_at = utcnow_iso()
+                payload_json = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+                preimage = f"{prev_hash}|{investigation_id or ''}|{event_type}|{actor}|{payload_json}|{recorded_at}"
+                entry_hash = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+                cur.execute(
+                    """
+                    INSERT INTO audit_ledger
+                        (investigation_id, event_type, actor, payload, payload_canonical, prev_hash, entry_hash, recorded_at)
+                    VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s, %s)
+                    """,
+                    (investigation_id, event_type, actor, payload_json, payload_json, prev_hash, entry_hash, recorded_at),
+                )
+            self.conn.commit()
+            return entry_hash
+
+    def list_audit_entries(
+        self,
+        investigation_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """List recent hash-chained audit ledger entries (newest first) for team attribution."""
+        cap = max(1, min(500, int(limit)))
+        with self._lock:
+            with self.conn.cursor() as cur:
+                if investigation_id:
+                    cur.execute(
+                        """
+                        SELECT seq, investigation_id::text, event_type, actor, payload, payload_canonical,
+                               prev_hash, entry_hash, recorded_at::text
+                        FROM audit_ledger
+                        WHERE investigation_id = %s
+                        ORDER BY seq DESC
+                        LIMIT %s
+                        """,
+                        (investigation_id, cap),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT seq, investigation_id::text, event_type, actor, payload, payload_canonical,
+                               prev_hash, entry_hash, recorded_at::text
+                        FROM audit_ledger
+                        ORDER BY seq DESC
+                        LIMIT %s
+                        """,
+                        (cap,),
+                    )
+                rows = cur.fetchall()
+        return [
+            {
+                "seq": int(r["seq"]),
+                "investigation_id": str(r["investigation_id"]) if r.get("investigation_id") else None,
+                "event_type": str(r["event_type"]),
+                "actor": str(r["actor"]),
+                "payload": dict(_as_json_obj(r.get("payload")) or {}),
+                "prev_hash": str(r["prev_hash"]),
+                "entry_hash": str(r["entry_hash"]),
+                "recorded_at": str(r["recorded_at"]),
+            }
+            for r in rows
+        ]
 
     def verify_audit_chain(self) -> tuple[bool, int, str]:
         """Cryptographically verify the entire append-only SHA-256 audit hash chain."""

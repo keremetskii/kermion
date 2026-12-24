@@ -15,6 +15,7 @@ Inspired by ARTEX's `docs/dreamer-proposal.md`:
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 import json
 import re
@@ -22,7 +23,7 @@ import secrets
 from typing import Any
 
 from .hygiene import is_commercial_vps_asn
-from .models import EntityType, EvidenceReceipt, ExplorationNodeType, HygieneAction, TLPLevel, new_id, utcnow_iso
+from .models import EntityType, EvidenceReceipt, ExplorationNodeType, HygieneAction, NodeStatus, TLPLevel, new_id, utcnow_iso
 from .reporting.generator import compile_factsheet_from_store
 from .storage import DualGraphStore
 
@@ -134,8 +135,11 @@ class DreamerReflector:
     def __init__(self, store: DualGraphStore, llm_router: Any | None = None) -> None:
         self.store = store
         self.llm_router = llm_router
-        self.store.conn.executescript(DREAMER_SCHEMA)
-        self.store.conn.commit()
+        lock = getattr(self.store, "_lock", nullcontext())
+        if hasattr(self.store.conn, "executescript"):
+            with lock:
+                self.store.conn.executescript(DREAMER_SCHEMA)
+                self.store.conn.commit()
 
     def reflect(
         self,
@@ -500,34 +504,62 @@ class DreamerReflector:
         *,
         status: str = "promoted",
         analyst: str = "analyst_hitl",
+        materialize_claim: bool = False,
     ) -> bool:
         """Explicit human-in-the-loop promotion or rejection of a Dreamer candidate proposal."""
         if status not in ("promoted", "rejected"):
             raise ValueError("Status must be 'promoted' or 'rejected'.")
-        row = self.store.conn.execute(
-            "SELECT investigation_id, proposals_json FROM dreamer_batches WHERE id = ?",
-            (batch_id,),
-        ).fetchone()
-        if not row:
-            return False
-        props = json.loads(row["proposals_json"])
-        updated = False
-        for p in props:
-            if p.get("proposal_id") == proposal_id:
-                p["status"] = status
-                updated = True
-                break
-        if not updated:
-            return False
-        self.store.conn.execute(
-            "UPDATE dreamer_batches SET proposals_json = ? WHERE id = ?",
-            (json.dumps(props, ensure_ascii=False), batch_id),
-        )
-        self.store.conn.commit()
-        self.store.append_audit(
-            event_type=f"dreamer_proposal_{status}",
-            actor=analyst,
-            payload={"batch_id": batch_id, "proposal_id": proposal_id},
-            investigation_id=row["investigation_id"],
-        )
-        return True
+        lock = getattr(self.store, "_lock", nullcontext())
+        with lock:
+            row = self.store.conn.execute(
+                "SELECT investigation_id, proposals_json FROM dreamer_batches WHERE id = ?",
+                (batch_id,),
+            ).fetchone()
+            if not row:
+                return False
+            props = json.loads(row["proposals_json"])
+            updated = False
+            matched_prop: dict[str, Any] | None = None
+            for p in props:
+                if p.get("proposal_id") == proposal_id:
+                    p["status"] = status
+                    p["reviewed_by"] = analyst
+                    matched_prop = p
+                    updated = True
+                    break
+            if not updated:
+                return False
+            self.store.conn.execute(
+                "UPDATE dreamer_batches SET proposals_json = ? WHERE id = ?",
+                (json.dumps(props, ensure_ascii=False), batch_id),
+            )
+            self.store.conn.commit()
+            claim_node_id: str | None = None
+            if status == "promoted" and materialize_claim and matched_prop is not None:
+                claim_node = self.store.add_exploration_node(
+                    investigation_id=row["investigation_id"],
+                    node_type=ExplorationNodeType.CLAIM,
+                    title=f"Promoted Dreamer Proposal ({matched_prop.get('kind', 'advice')})",
+                    status=NodeStatus.COMPLETED,
+                    priority=85,
+                    content={
+                        "origin": "dreamer_promoted",
+                        "batch_id": batch_id,
+                        "proposal_id": proposal_id,
+                        "summary": matched_prop.get("summary", ""),
+                        "source_fact_ids": list(matched_prop.get("source_fact_ids") or []),
+                        "promoted_by": analyst,
+                    },
+                )
+                claim_node_id = claim_node.id
+            self.store.append_audit(
+                event_type=f"dreamer_proposal_{status}",
+                actor=analyst,
+                payload={
+                    "batch_id": batch_id,
+                    "proposal_id": proposal_id,
+                    "claim_node_id": claim_node_id,
+                },
+                investigation_id=row["investigation_id"],
+            )
+            return True

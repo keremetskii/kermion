@@ -92,37 +92,43 @@ class KermionEngine:
     # ------------------------------------------------------------------
     # Human-in-the-Loop Steering (ARTEX-style Hints & Pause/Resume)
     # ------------------------------------------------------------------
-    def inject_hint(self, investigation_id: str, hint_text: str, priority: int = 95) -> str:
+    def inject_hint(
+        self,
+        investigation_id: str,
+        hint_text: str,
+        priority: int = 95,
+        actor: str = "analyst_hitl",
+    ) -> str:
         node = self.store.add_exploration_node(
             investigation_id=investigation_id,
             node_type=ExplorationNodeType.HINT,
             title="Analyst HITL Hint",
             status=NodeStatus.COMPLETED,
             priority=priority,
-            content={"hint": hint_text},
+            content={"hint": hint_text, "actor": actor},
         )
         self.store.append_audit(
             event_type="analyst_hint_injected",
-            actor="analyst_hitl",
+            actor=actor,
             payload={"hint": hint_text, "node_id": node.id},
             investigation_id=investigation_id,
         )
         return node.id
 
-    def pause(self, investigation_id: str) -> None:
+    def pause(self, investigation_id: str, actor: str = "analyst_hitl") -> None:
         self.store.update_investigation_status(investigation_id, "paused")
         self.store.append_audit(
             event_type="investigation_paused",
-            actor="analyst_hitl",
+            actor=actor,
             payload={},
             investigation_id=investigation_id,
         )
 
-    def resume(self, investigation_id: str) -> None:
+    def resume(self, investigation_id: str, actor: str = "analyst_hitl") -> None:
         self.store.update_investigation_status(investigation_id, "running")
         self.store.append_audit(
             event_type="investigation_resumed",
-            actor="analyst_hitl",
+            actor=actor,
             payload={},
             investigation_id=investigation_id,
         )
