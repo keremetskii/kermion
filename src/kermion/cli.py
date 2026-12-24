@@ -1263,22 +1263,50 @@ def fingerprint_cmd(
 @click.option("--out", default=None, help="Optional output path for Markdown or JSON report.")
 @click.option("--json-out", is_flag=True, help="Output structured JSON report.")
 @click.option("--disable-sharding", is_flag=True, help="Run Tier-1 per-session trajectory only (disable cross-account sharding graph).")
+@click.option("--streaming", is_flag=True, help="Run bounded-memory sliding/tumbling windowed StreamingMisuseDetector (CF-094).")
+@click.option("--window-mode", type=click.Choice(["sliding", "tumbling"]), default="sliding")
+@click.option("--window-seconds", default=86400.0, type=float)
+@click.option("--watermark-lag", default=300.0, type=float)
 def scan_misuse_trajectory_cmd(
     trace_path: str,
     db: str | None,
     out: str | None,
     json_out: bool,
     disable_sharding: bool,
+    streaming: bool,
+    window_mode: str,
+    window_seconds: float,
+    watermark_lag: float,
 ) -> None:
-    """Analyze multi-turn / multi-account AI prompt telemetry for kill-chain escalation & Sybil sharding (CF-079)."""
+    """Analyze multi-turn / multi-account AI prompt telemetry for kill-chain escalation & Sybil sharding (CF-079/CF-094)."""
     import json as _json
 
-    from .packs.misuse_trajectory import MisuseTrajectoryEngine, ingest_misuse_trajectory_to_dual_graph
+    from .packs.misuse_trajectory import (
+        MisuseTrajectoryEngine,
+        StreamingMisuseDetector,
+        ingest_misuse_trajectory_to_dual_graph,
+    )
 
     engine = MisuseTrajectoryEngine(enable_cross_account_sharding=not disable_sharding)
     ds_id, events = engine.load_events_file(trace_path)
-    report = engine.analyze(events, dataset_id=ds_id)
-    rendered = _json.dumps(report.to_dict(), indent=2, ensure_ascii=False) if json_out else report.to_markdown()
+    stream_metrics = None
+    if streaming:
+        det = StreamingMisuseDetector(
+            window_seconds=window_seconds,
+            window_mode=window_mode,
+            watermark_lag_seconds=watermark_lag,
+            engine=engine,
+        )
+        report, stream_metrics = det.ingest_batch(events, dataset_id=ds_id)
+    else:
+        report = engine.analyze(events, dataset_id=ds_id)
+    if json_out:
+        payload = report.to_dict()
+        if stream_metrics is not None:
+            payload["streaming_metrics"] = stream_metrics.to_dict()
+        rendered = _json.dumps(payload, indent=2, ensure_ascii=False)
+    else:
+        rendered = report.to_markdown()
 
     if db:
         store = DualGraphStore(db)
@@ -1305,6 +1333,51 @@ def scan_misuse_trajectory_cmd(
         click.echo(f"Wrote misuse trajectory forensics ({report.highest_fsf_tier}) -> {out_p.resolve()}")
     else:
         click.echo(rendered)
+
+
+@main.command("compile-gateway-policy")
+@click.argument("trace_path", type=click.Path(exists=True))
+@click.option("--policy-name", default="kermion-fsf-gateway-guardrails", help="Name for the compiled Enterprise AI Gateway policy.")
+@click.option("--window-mode", type=click.Choice(["sliding", "tumbling"]), default="sliding")
+@click.option("--window-seconds", default=86400.0, type=float)
+@click.option("--out-dir", default=None, help="Directory to write ai_gateway_policy.json, ai_gateway_policy.yaml, and report.")
+@click.option("--json-out", is_flag=True, help="Print full JSON policy bundle to stdout.")
+def compile_gateway_policy_cmd(
+    trace_path: str,
+    policy_name: str,
+    window_mode: str,
+    window_seconds: float,
+    out_dir: str | None,
+    json_out: bool,
+) -> None:
+    """Compile Frontier AI misuse detections into Enterprise AI Gateway guardrails with 0% blue-team FPR gating (CF-094)."""
+    import json as _json
+
+    from .ml.mitigation_compiler import AIGatewayPolicyCompiler
+    from .packs.misuse_trajectory import MisuseTrajectoryEngine, StreamingMisuseDetector
+
+    eng = MisuseTrajectoryEngine(enable_cross_account_sharding=True)
+    ds_id, events = eng.load_events_file(trace_path)
+    det = StreamingMisuseDetector(window_seconds=window_seconds, window_mode=window_mode, engine=eng)
+    report, sm = det.ingest_batch(events, dataset_id=ds_id)
+
+    compiler = AIGatewayPolicyCompiler()
+    bundle = compiler.compile_from_report(report, events=events, policy_name=policy_name, run_hard_negative_gate=True)
+    if out_dir:
+        written = compiler.write_bundle(bundle, out_dir)
+        click.echo(
+            f"Compiled AI Gateway Policy '{bundle.policy_id}' (gate_passed={bundle.regression_gate_passed}, "
+            f"hn_fpr={bundle.regression_check.hard_negative_fpr:.4f}) -> {Path(out_dir).resolve()}"
+        )
+        for label, p in written.items():
+            click.echo(f"  - {label}: {p}")
+        return
+    if json_out:
+        out_payload = bundle.to_dict()
+        out_payload["streaming_metrics"] = sm.to_dict()
+        click.echo(_json.dumps(out_payload, indent=2, ensure_ascii=False))
+    else:
+        click.echo(bundle.markdown_report)
 
 
 @main.command("mcp-proxy")

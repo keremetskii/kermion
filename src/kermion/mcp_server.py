@@ -47,6 +47,7 @@ from .integrations import OpenCTIMISPBridge
 from .knowledge import KnowledgePack
 from .mcp_registry import TLP_RANK
 from .ml.clustering import CampaignArtifact, SemanticCampaignClusterer
+from .ml.mitigation_compiler import AIGatewayPolicyCompiler
 from .models import ACHRating, EntityType, ExplorationNodeType, HygieneAction, NodeStatus, PAPMode, TLPLevel
 from .org_context import OrgContextProfile, evaluate_ssvc, triage_rfi_against_org
 from .packs.ai_threat_intel import (
@@ -59,6 +60,7 @@ from .packs.counter_ai import build_counter_ai_pack
 from .packs.misuse_trajectory import (
     MisuseTrajectoryEngine,
     MisuseTurnEvent,
+    StreamingMisuseDetector,
     ingest_misuse_trajectory_to_dual_graph,
 )
 from .pivots import InfraFingerprintEngine, InfraObservation
@@ -79,7 +81,7 @@ from .tradecraft import TradecraftPlaybookLibrary
 from .vti.poc_vetter import FakePoCScanner
 
 
-SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.7.0"}
+SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.9.0"}
 
 # Progressive Tool Disclosure profiles (CF-082, inspired by ARTEX toolcatalog.go + toolrag.go):
 # Cuts Turn-0 MCP schema context tax by ~65% when paired with commercial GTIG/SIEM/OpenCTI MCPs.
@@ -142,6 +144,7 @@ TOOLSET_PROFILES: dict[str, frozenset[str] | None] = {
             "hunt_ai_telemetry_parquet",
             "scan_agent_trace",
             "analyze_misuse_trajectory",
+            "compile_ai_gateway_policy",
             "cluster_campaigns",
             "knowledge_lookup",
             "discover_kermion_tools",
@@ -717,9 +720,46 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 },
                 "dataset_id": {"type": "string", "default": "mcp_misuse_stream"},
                 "enable_cross_account_sharding": {"type": "boolean", "default": True},
+                "streaming_mode": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Run bounded-memory sliding/tumbling windowed StreamingMisuseDetector with out-of-order watermarking and p50/p95 latency telemetry.",
+                },
+                "window_mode": {"type": "string", "enum": ["sliding", "tumbling"], "default": "sliding"},
+                "window_seconds": {"type": "number", "default": 86400},
+                "watermark_lag_seconds": {"type": "number", "default": 300},
+                "max_events_in_window": {"type": "integer", "default": 5000},
                 "investigation_id": {
                     "type": "string",
                     "description": "Optional Dual-Graph investigation ID to mint SHA-256 receipts and link MITRE ATLAS techniques.",
+                },
+            },
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "compile_ai_gateway_policy",
+        "description": "Compile Frontier AI multi-turn escalation and cross-account Sybil sharding detections into deployable Enterprise AI Gateway guardrail policies (JSON + YAML: account actions, stateful capability gates, hygiene-filtered Sybil watchlists) gated by an automated Track F 0.0% blue-team hard-negative FPR regression test.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "events": {
+                    "type": "array",
+                    "description": "List of turn event objects to analyze and compile into gateway guardrails.",
+                    "items": {"type": "object"},
+                },
+                "trace_path": {
+                    "type": "string",
+                    "description": "Optional local JSON/JSONL trajectory file path (used when inline events are omitted).",
+                },
+                "dataset_id": {"type": "string", "default": "mcp_gateway_policy"},
+                "policy_name": {"type": "string", "default": "kermion-fsf-gateway-guardrails"},
+                "streaming_mode": {"type": "boolean", "default": True},
+                "window_mode": {"type": "string", "enum": ["sliding", "tumbling"], "default": "sliding"},
+                "window_seconds": {"type": "number", "default": 86400},
+                "out_dir": {
+                    "type": "string",
+                    "description": "Optional output directory to write ai_gateway_policy.json, ai_gateway_policy.yaml, and report.",
                 },
             },
         },
@@ -2247,8 +2287,20 @@ class KermionMCPServer:
             else:
                 return self._err("Provide either non-empty 'events' list or existing 'trace_path'.")
 
-            report = eng.analyze(turn_events, dataset_id=ds_id)
-            out_dict = report.to_dict()
+            if bool(args.get("streaming_mode", False)):
+                stream_det = StreamingMisuseDetector(
+                    window_seconds=float(args.get("window_seconds", 86400.0)),
+                    window_mode=str(args.get("window_mode", "sliding")),
+                    watermark_lag_seconds=float(args.get("watermark_lag_seconds", 300.0)),
+                    max_events_in_window=int(args.get("max_events_in_window", 5000)),
+                    engine=eng,
+                )
+                report, stream_metrics = stream_det.ingest_batch(turn_events, dataset_id=ds_id)
+                out_dict = report.to_dict()
+                out_dict["streaming_metrics"] = stream_metrics.to_dict()
+            else:
+                report = eng.analyze(turn_events, dataset_id=ds_id)
+                out_dict = report.to_dict()
             out_dict["markdown"] = report.to_markdown()
 
             inv_id = str(args.get("investigation_id") or "").strip()
@@ -2260,6 +2312,56 @@ class KermionMCPServer:
                     self.store, inv.id, report, tlp=inv.tlp_level
                 )
             return self._ok(out_dict)
+
+        if name == "compile_ai_gateway_policy":
+            eng = MisuseTrajectoryEngine(enable_cross_account_sharding=True)
+            ds_id = str(args.get("dataset_id") or "mcp_gateway_policy")
+            raw_events = args.get("events")
+            trace_path = str(args.get("trace_path") or "").strip()
+            if isinstance(raw_events, list) and raw_events:
+                turn_events = [
+                    MisuseTurnEvent.from_dict(r, i + 1)
+                    for i, r in enumerate(raw_events)
+                    if isinstance(r, dict)
+                ]
+            elif trace_path:
+                p = Path(trace_path)
+                if not p.exists():
+                    return self._err(f"Trajectory file not found: {trace_path}")
+                ds_id, turn_events = eng.load_events_file(p)
+            else:
+                return self._err("Provide either non-empty 'events' list or existing 'trace_path'.")
+
+            stream_metrics_dict: dict[str, Any] | None = None
+            if bool(args.get("streaming_mode", True)):
+                stream_det = StreamingMisuseDetector(
+                    window_seconds=float(args.get("window_seconds", 86400.0)),
+                    window_mode=str(args.get("window_mode", "sliding")),
+                    engine=eng,
+                )
+                report, sm = stream_det.ingest_batch(turn_events, dataset_id=ds_id)
+                stream_metrics_dict = sm.to_dict()
+            else:
+                report = eng.analyze(turn_events, dataset_id=ds_id)
+
+            compiler = AIGatewayPolicyCompiler()
+            bundle = compiler.compile_from_report(
+                report,
+                events=turn_events,
+                policy_name=str(args.get("policy_name") or "kermion-fsf-gateway-guardrails"),
+                run_hard_negative_gate=True,
+            )
+            res_dict = bundle.to_dict()
+            res_dict["policy_yaml"] = bundle.policy_yaml
+            res_dict["markdown"] = bundle.markdown_report
+            if stream_metrics_dict is not None:
+                res_dict["streaming_metrics"] = stream_metrics_dict
+
+            out_dir_raw = str(args.get("out_dir") or "").strip()
+            if out_dir_raw:
+                written = compiler.write_bundle(bundle, out_dir_raw)
+                res_dict["written_files"] = {k: str(v) for k, v in written.items()}
+            return self._ok(res_dict)
 
         if name == "resume_investigation":
             inv_id = str(args["investigation_id"])
