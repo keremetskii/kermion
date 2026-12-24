@@ -27,6 +27,8 @@ from typing import Any
 from .ach import ACHEngine, ACHEvidenceItem, ACHHypothesis
 from .aliases import AliasResolver
 from .connectors.tier1_osint import build_all_configured_connectors
+from .decay import IOCDecayEngine
+from .detections.pr_packager import DetectionPRPackager
 from .dreamer import DreamerReflector
 from .engine import KermionEngine
 from .env import load_dotenv_if_present
@@ -40,6 +42,7 @@ from .exporters import (
 from .frameworks import FrameworkAnalyzer
 from .hygiene import PivotHygieneEngine
 from .hypothesis_loop import HypothesisDrivenACHOrchestrator
+from .integrations import OpenCTIMISPBridge
 from .knowledge import KnowledgePack
 from .mcp_registry import TLP_RANK
 from .ml.clustering import CampaignArtifact, SemanticCampaignClusterer
@@ -73,7 +76,7 @@ from .tradecraft import TradecraftPlaybookLibrary
 from .vti.poc_vetter import FakePoCScanner
 
 
-SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.5.0"}
+SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.5.5"}
 
 # Progressive Tool Disclosure profiles (CF-082, inspired by ARTEX toolcatalog.go + toolrag.go):
 # Cuts Turn-0 MCP schema context tax by ~65% when paired with commercial GTIG/SIEM/OpenCTI MCPs.
@@ -112,6 +115,11 @@ TOOLSET_PROFILES: dict[str, frozenset[str] | None] = {
             "lint_cti_draft",
             "export_investigation_artifacts",
             "export_evidence_bundle",
+            "export_detection_pr_bundle",
+            "evaluate_ioc_decay",
+            "record_ioc_sighting",
+            "sync_tip_pull",
+            "sync_tip_push",
             "discover_kermion_tools",
         }
     ),
@@ -798,11 +806,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "get_investigation_playbook",
-        "description": "Retrieve a structured evergreen Class-Level CTI Investigation Playbook (infostealer_ecosystem, rat_and_c2_frameworks, aitm_identity_phishing, edge_appliance_nday_apt) with decision trees, expected telemetry adapters, pivot hierarchies, trap warnings, falsification checklists, starter ACH hypotheses, and linked 2024-2026 malware families.",
+        "description": "Retrieve a structured evergreen Class-Level CTI Investigation Playbook (8 classes: infostealer_ecosystem, rat_and_c2_frameworks, aitm_identity_phishing, edge_appliance_nday_apt, ransomware_and_iab_extortion, software_supply_chain_and_cicd, cloud_saas_identity_intrusion, frontier_ai_and_agent_misuse) with decision trees, expected telemetry adapters, pivot hierarchies, trap warnings, falsification checklists, starter ACH hypotheses, and linked 2024-2026 threat families.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "class_id": {"type": "string", "description": "Threat class ID (or omit to list all available playbooks)."},
+                "class_id": {"type": "string", "description": "Threat class ID (or omit to list all 8 available playbooks)."},
                 "include_families": {"type": "boolean", "default": True},
             },
         },
@@ -810,17 +818,111 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "lookup_malware_family",
-        "description": "Query Kermion's Living 2024-2026 MACO Malware Family Registry (LummaC2, Vidar 2.0, Stealc, Rhadamanthys, ACR/Amatera, RedLine, AsyncRAT, Remcos, Cobalt Strike, Sliver, Havoc, Evilginx3, Tycoon2FA) with recent changes, MACO config fields, high-signal pivots, attribution traps, and 180-day freshness warnings.",
+        "description": "Query Kermion's Living 2024-2026 MACO Malware & Threat Registry (20 profiles spanning all 8 threat classes: infostealers, RAT/C2, AiTM PhaaS, Edge-Appliance backdoors, Akira/RansomHub/Qilin RaaS, CI/CD supply-chain kits, SaaS identity extortion, and Frontier AI Sybil/MCP abuse) with recent changes, MACO config fields, high-signal pivots, attribution traps, and 180-day freshness warnings.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Family name, alias, or keyword (e.g. 'Lumma', 'Vidar 2.0', 'EtherHiding', 'Cobalt Strike', 'AsyncRAT')."},
+                "query": {"type": "string", "description": "Family name, alias, or keyword (e.g. 'Lumma', 'Vidar 2.0', 'EtherHiding', 'Akira', 'RansomHub', 'Cobalt Strike')."},
                 "threat_class": {"type": "string", "description": "Optional threat class filter."},
                 "limit": {"type": "integer", "default": 5, "minimum": 1, "maximum": 20},
             },
             "required": ["query"],
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "record_ioc_sighting",
+        "description": "Record a deterministic sighting (positive, false_positive, expiration, or reconfirm) for a Dual-Graph indicator: positive sightings refresh TTL and decay anchor; false_positive triggers instant revocation across SIEM watchlists and TIP exports without erasing immutable receipts.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string", "description": "Optional investigation ID context."},
+                "entity_type": {"type": "string", "enum": [e.value for e in EntityType]},
+                "value": {"type": "string", "description": "Indicator value (IP, domain, URL, SHA-256, etc.)."},
+                "sighting_type": {"type": "string", "enum": ["positive", "false_positive", "expiration", "reconfirm"], "default": "positive"},
+                "source_name": {"type": "string", "default": "analyst"},
+                "confidence": {"type": "integer", "default": 85, "minimum": 0, "maximum": 100},
+                "note": {"type": "string", "description": "Analyst rationale or telemetry context."},
+                "observed_at": {"type": "string", "description": "Optional ISO-8601 UTC timestamp."},
+            },
+            "required": ["entity_type", "value"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "evaluate_ioc_decay",
+        "description": "Evaluate type-specific IOC decay curves (ephemeral VPS IP 7d, IP 14d, URL 7d, Domain 30d, SHA-256 365d, ATT&CK TTP infinite), compute valid_until TTLs, and compile a decay-gated SIEM watchlist excluding expired, FP-revoked, and Pivot Hygiene traps.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "active_only": {"type": "boolean", "default": True},
+                "min_score": {"type": "number", "default": 60.0, "minimum": 0, "maximum": 100},
+                "include_hunting_leads": {"type": "boolean", "default": False},
+                "as_of_utc": {"type": "string", "description": "Optional ISO-8601 UTC timestamp for deterministic temporal replay."},
+                "include_csv": {"type": "boolean", "default": False},
+            },
+            "required": ["investigation_id"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "sync_tip_pull",
+        "description": "Pull an OpenCTI STIX 2.1 bundle or MISP Event JSON (from file_path or inline payload) into Kermion's Dual-Graph with immutable SHA-256 receipts, Stage-1 ML quarantine, Pivot Hygiene, and automatic sighting/revocation hydration.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "platform": {"type": "string", "enum": ["auto", "opencti", "misp"], "default": "auto"},
+                "file_path": {"type": "string", "description": "Path to OpenCTI STIX 2.1 bundle JSON or MISP Event JSON file."},
+                "payload": {"type": "object", "description": "Optional inline STIX 2.1 bundle or MISP Event JSON object."},
+                "source_name": {"type": "string", "description": "Optional feed/source label."},
+                "admiralty_reliability": {"type": "string", "enum": ["A", "B", "C", "D", "E", "F"], "default": "B"},
+                "tlp_override": {"type": "string", "enum": ["CLEAR", "GREEN", "AMBER", "AMBER+STRICT", "RED"]},
+            },
+            "required": ["investigation_id"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "sync_tip_push",
+        "description": "Export a Bell-LaPadula TLP-safe, Pivot-Hygiene-, MISP-Warninglist-, and Decay-gated OpenCTI STIX 2.1 bundle or MISP Event JSON with valid_until, decay_score/x_opencti_score, and sightings (optionally writing to out_path).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "platform": {"type": "string", "enum": ["opencti", "misp"], "default": "opencti"},
+                "active_only": {"type": "boolean", "default": True},
+                "min_decay_score": {"type": "number", "default": 60.0, "minimum": 0, "maximum": 100},
+                "target_tlp": {"type": "string", "enum": ["CLEAR", "GREEN", "AMBER", "AMBER+STRICT", "RED"]},
+                "include_hunting_leads": {"type": "boolean", "default": False},
+                "warninglist_paths": {"type": "array", "items": {"type": "string"}},
+                "as_of_utc": {"type": "string"},
+                "out_path": {"type": "string", "description": "Optional file path to write the exported TIP JSON."},
+                "include_payload": {"type": "boolean", "default": True},
+            },
+            "required": ["investigation_id"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "export_detection_pr_bundle",
+        "description": "1-call Detection-as-Code & Hunting PR Packager: builds decay-gated Sigma v2 rules (Network IOC + behavioral STP Level 3-4 TTP rules), transpiles to Splunk SPL / Sentinel KQL / Elastic ES|QL, runs synthetic pos/neg unit tests, validates YARA-X against a goodware FP corpus, maps 3D DeTT&CT coverage gaps, and compiles PEAK/TaHiTI Hunt Cards + Atomic Red Team YAML.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "out_dir": {"type": "string", "description": "Optional output directory to write the complete Git-ready Detection PR pack."},
+                "min_decay_score": {"type": "number", "default": 60.0, "minimum": 0, "maximum": 100},
+                "goodware_corpus_dir": {"type": "string", "description": "Optional directory of benign files for YARA-X FP gating."},
+                "existing_rules_dir": {"type": "string", "description": "Optional existing SOC rules directory for 3D DeTT&CT gap scoring."},
+                "available_telemetry": {"type": "array", "items": {"type": "string"}},
+                "as_of_utc": {"type": "string"},
+                "include_files": {"type": "boolean", "default": False},
+            },
+            "required": ["investigation_id"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
 ]
 
@@ -898,6 +1000,9 @@ class KermionMCPServer:
         self.sidecar = SidecarInvestigationKernel(store=store)
         self.universal_telemetry = UniversalTelemetryEngine()
         self.tradecraft = TradecraftPlaybookLibrary()
+        self.decay_engine = IOCDecayEngine()
+        self.tip_bridge = OpenCTIMISPBridge(decay_engine=self.decay_engine)
+        self.pr_packager = DetectionPRPackager(decay_engine=self.decay_engine)
 
     def _is_tlp_visible(self, item_tlp: TLPLevel) -> bool:
         return TLP_RANK[item_tlp] <= TLP_RANK[self.tlp_max]
@@ -2132,6 +2237,157 @@ class KermionMCPServer:
                 limit=int(args.get("limit", 5)),
             )
             return self._ok({"query": str(args.get("query") or ""), "count": len(hits), "families": hits})
+
+        if name == "record_ioc_sighting":
+            inv_id = str(args.get("investigation_id") or "").strip() or None
+            if inv_id:
+                inv = self.store.get_investigation(inv_id)
+                if not inv or not self._is_tlp_visible(inv.tlp_level):
+                    return self._err("Investigation not found or blocked by TLP ceiling.")
+            et = EntityType(str(args["entity_type"]))
+            res_s = self.decay_engine.record_sighting(
+                self.store,
+                investigation_id=inv_id,
+                entity_type=et,
+                value=str(args["value"]),
+                sighting_type=str(args.get("sighting_type", "positive")),
+                source_name=str(args.get("source_name", "analyst")),
+                confidence=int(args.get("confidence", 85)),
+                note=str(args["note"]) if args.get("note") else None,
+                observed_at=str(args["observed_at"]) if args.get("observed_at") else None,
+            )
+            return self._ok(res_s)
+
+        if name == "evaluate_ioc_decay":
+            from .decay import parse_utc_iso
+
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            as_of = parse_utc_iso(str(args["as_of_utc"])) if args.get("as_of_utc") else None
+            wl = self.decay_engine.compile_watchlist(
+                self.store,
+                inv.id,
+                active_only=bool(args.get("active_only", True)),
+                min_score=float(args.get("min_score", 60.0)),
+                include_hunting_leads=bool(args.get("include_hunting_leads", False)),
+                as_of_utc=as_of,
+            )
+            out_wl = wl.to_dict()
+            if bool(args.get("include_csv", False)):
+                out_wl["siem_csv"] = wl.to_siem_csv()
+            return self._ok(out_wl)
+
+        if name == "sync_tip_pull":
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            tlp_ov = TLPLevel(str(args["tlp_override"])) if args.get("tlp_override") else None
+            if tlp_ov is not None and not self._is_tlp_visible(tlp_ov):
+                return self._err(f"Requested TLP:{tlp_ov.value} exceeds ceiling TLP:{self.tlp_max.value}.")
+
+            raw_obj: dict[str, Any] | None = None
+            if isinstance(args.get("payload"), dict):
+                raw_obj = dict(args["payload"])
+            elif args.get("file_path"):
+                fp = Path(str(args["file_path"]))
+                if not fp.is_file():
+                    return self._err(f"TIP file not found: {fp}")
+                raw_obj = json.loads(fp.read_text(encoding="utf-8"))
+            else:
+                return self._err("Provide either 'file_path' or inline 'payload'.")
+
+            plat = str(args.get("platform", "auto")).strip().lower()
+            if plat == "auto":
+                if isinstance(raw_obj.get("Event"), dict) or "Attribute" in raw_obj:
+                    plat = "misp"
+                else:
+                    plat = "opencti"
+
+            rel = str(args.get("admiralty_reliability", "B"))
+            if plat == "misp":
+                pull_res = self.tip_bridge.pull_misp_event(
+                    self.store,
+                    inv.id,
+                    raw_obj,
+                    source_name=str(args.get("source_name") or "misp_event"),
+                    admiralty_reliability=rel,
+                    tlp_override=tlp_ov,
+                )
+            else:
+                pull_res = self.tip_bridge.pull_opencti_stix_bundle(
+                    self.store,
+                    inv.id,
+                    raw_obj,
+                    source_name=str(args.get("source_name") or "opencti_stix"),
+                    admiralty_reliability=rel,
+                    tlp_override=tlp_ov,
+                )
+            return self._ok(pull_res.to_dict())
+
+        if name == "sync_tip_push":
+            from .decay import parse_utc_iso
+
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            target_tlp = TLPLevel(str(args["target_tlp"])) if args.get("target_tlp") else None
+            if target_tlp is not None and not self._is_tlp_visible(target_tlp):
+                return self._err(f"Requested target_tlp TLP:{target_tlp.value} exceeds ceiling TLP:{self.tlp_max.value}.")
+
+            as_of = parse_utc_iso(str(args["as_of_utc"])) if args.get("as_of_utc") else None
+            wl_paths = [str(p) for p in (args.get("warninglist_paths") or [])]
+            plat = str(args.get("platform", "opencti")).strip().lower()
+            if plat == "misp":
+                push_res = self.tip_bridge.push_misp_event(
+                    self.store,
+                    inv.id,
+                    active_only=bool(args.get("active_only", True)),
+                    min_decay_score=float(args.get("min_decay_score", 60.0)),
+                    target_tlp=target_tlp,
+                    include_hunting_leads=bool(args.get("include_hunting_leads", False)),
+                    as_of_utc=as_of,
+                    warninglist_paths=wl_paths or None,
+                )
+            else:
+                push_res = self.tip_bridge.push_opencti_stix_bundle(
+                    self.store,
+                    inv.id,
+                    active_only=bool(args.get("active_only", True)),
+                    min_decay_score=float(args.get("min_decay_score", 60.0)),
+                    target_tlp=target_tlp,
+                    include_hunting_leads=bool(args.get("include_hunting_leads", False)),
+                    as_of_utc=as_of,
+                    warninglist_paths=wl_paths or None,
+                )
+
+            out_dict = push_res.to_dict(include_payload=bool(args.get("include_payload", True)))
+            if args.get("out_path"):
+                out_p = Path(str(args["out_path"]))
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(push_res.payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                out_dict["written_path"] = str(out_p.resolve())
+            return self._ok(out_dict)
+
+        if name == "export_detection_pr_bundle":
+            from .decay import parse_utc_iso
+
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            as_of = parse_utc_iso(str(args["as_of_utc"])) if args.get("as_of_utc") else None
+            avail_tel = {str(x) for x in (args.get("available_telemetry") or [])} or None
+            pr_res = self.pr_packager.build_pr_bundle(
+                self.store,
+                inv.id,
+                out_dir=str(args["out_dir"]) if args.get("out_dir") else None,
+                min_decay_score=float(args.get("min_decay_score", 60.0)),
+                goodware_corpus_dir=str(args["goodware_corpus_dir"]) if args.get("goodware_corpus_dir") else None,
+                existing_rules_dir=str(args["existing_rules_dir"]) if args.get("existing_rules_dir") else None,
+                available_telemetry=avail_tel,
+                as_of_utc=as_of,
+            )
+            return self._ok(pr_res.to_dict(include_files=bool(args.get("include_files", False))))
 
         return self._err(f"Unknown tool: {name}")
 

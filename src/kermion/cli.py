@@ -1648,8 +1648,8 @@ def query_telemetry_cmd(file_path: str, sql: str | None, max_rows: int) -> None:
 
 
 @main.command("tradecraft")
-@click.option("--class", "class_id", default=None, help="Threat-class playbook ID (infostealer_ecosystem, rat_and_c2_frameworks, aitm_identity_phishing, edge_appliance_nday_apt).")
-@click.option("--family", default=None, help="Malware family search query (e.g. 'Lumma', 'Vidar 2.0', 'AsyncRAT', 'Cobalt Strike').")
+@click.option("--class", "class_id", default=None, help="Threat-class playbook ID (infostealer_ecosystem, rat_and_c2_frameworks, aitm_identity_phishing, edge_appliance_nday_apt, ransomware_and_iab_extortion, software_supply_chain_and_cicd, cloud_saas_identity_intrusion, frontier_ai_and_agent_misuse).")
+@click.option("--family", default=None, help="Malware/tradecraft family search query (e.g. 'Lumma', 'Vidar 2.0', 'Akira', 'RansomHub', 'Cobalt Strike').")
 def tradecraft_cmd(class_id: str | None, family: str | None) -> None:
     """Query evergreen Class-Level CTI Investigation Playbooks & Living 2024-2026 MACO Malware Registry (CF-098, CF-099)."""
     import json as _json
@@ -1663,6 +1663,210 @@ def tradecraft_cmd(class_id: str | None, family: str | None) -> None:
         click.echo(_json.dumps(lib.get_playbook(class_id), indent=2, ensure_ascii=False))
     else:
         click.echo(_json.dumps(lib.list_playbooks(), indent=2, ensure_ascii=False))
+
+
+@main.command("record-sighting")
+@click.argument("entity_type", type=click.Choice([e.value for e in EntityType]))
+@click.argument("value")
+@click.option("--db", default=str(DEFAULT_DB), help="Path to Kermion SQLite DB.")
+@click.option("--investigation-id", default=None, help="Optional investigation ID context.")
+@click.option("--type", "sighting_type", type=click.Choice(["positive", "false_positive", "expiration", "reconfirm"]), default="positive", show_default=True)
+@click.option("--source", "source_name", default="analyst", show_default=True)
+@click.option("--confidence", default=85, type=int, show_default=True)
+@click.option("--note", default=None, help="Analyst rationale or telemetry note.")
+def record_sighting_cmd(
+    entity_type: str,
+    value: str,
+    db: str,
+    investigation_id: str | None,
+    sighting_type: str,
+    source_name: str,
+    confidence: int,
+    note: str | None,
+) -> None:
+    """Record a positive, false_positive, expiration, or reconfirm sighting for an IOC (CF-084)."""
+    import json as _json
+
+    from .decay import IOCDecayEngine
+
+    store = DualGraphStore(db)
+    try:
+        out = IOCDecayEngine().record_sighting(
+            store,
+            investigation_id=investigation_id,
+            entity_type=EntityType(entity_type),
+            value=value,
+            sighting_type=sighting_type,
+            source_name=source_name,
+            confidence=confidence,
+            note=note,
+        )
+        click.echo(_json.dumps(out, indent=2, ensure_ascii=False))
+    finally:
+        store.close()
+
+
+@main.command("decay-watchlist")
+@click.argument("investigation_id")
+@click.option("--db", default=str(DEFAULT_DB), help="Path to Kermion SQLite DB.")
+@click.option("--min-score", default=60.0, type=float, show_default=True, help="Minimum decay score for active SIEM blocklist.")
+@click.option("--include-expired", is_flag=True, help="Include below-threshold active items instead of strict active_only.")
+@click.option("--csv", "as_csv", is_flag=True, help="Emit active SIEM watchlist as CSV.")
+def decay_watchlist_cmd(
+    investigation_id: str,
+    db: str,
+    min_score: float,
+    include_expired: bool,
+    as_csv: bool,
+) -> None:
+    """Compute deterministic IOC decay scores, valid_until TTLs & SIEM blocklist watchlist (CF-084)."""
+    import json as _json
+
+    from .decay import IOCDecayEngine
+
+    store = DualGraphStore(db)
+    try:
+        wl = IOCDecayEngine().compile_watchlist(
+            store,
+            investigation_id,
+            active_only=not include_expired,
+            min_score=min_score,
+        )
+        if as_csv:
+            click.echo(wl.to_siem_csv(), nl=False)
+        else:
+            click.echo(_json.dumps(wl.to_dict(), indent=2, ensure_ascii=False))
+    finally:
+        store.close()
+
+
+@main.command("tip-pull")
+@click.argument("investigation_id")
+@click.argument("file_path", type=click.Path(exists=True))
+@click.option("--db", default=str(DEFAULT_DB), help="Path to Kermion SQLite DB.")
+@click.option("--platform", type=click.Choice(["auto", "opencti", "misp"]), default="auto", show_default=True)
+@click.option("--source", "source_name", default=None)
+@click.option("--reliability", default="B", show_default=True)
+def tip_pull_cmd(
+    investigation_id: str,
+    file_path: str,
+    db: str,
+    platform: str,
+    source_name: str | None,
+    reliability: str,
+) -> None:
+    """Pull an OpenCTI STIX 2.1 bundle or MISP Event JSON into Dual-Graph as SHA-256 receipts (CF-085)."""
+    import json as _json
+
+    from .integrations import OpenCTIMISPBridge
+
+    raw = _json.loads(Path(file_path).read_text(encoding="utf-8"))
+    plat = platform
+    if plat == "auto":
+        plat = "misp" if (isinstance(raw.get("Event"), dict) or "Attribute" in raw) else "opencti"
+
+    store = DualGraphStore(db)
+    try:
+        bridge = OpenCTIMISPBridge()
+        if plat == "misp":
+            res = bridge.pull_misp_event(
+                store, investigation_id, raw, source_name=source_name or "misp_event", admiralty_reliability=reliability
+            )
+        else:
+            res = bridge.pull_opencti_stix_bundle(
+                store, investigation_id, raw, source_name=source_name or "opencti_stix", admiralty_reliability=reliability
+            )
+        click.echo(_json.dumps(res.to_dict(), indent=2, ensure_ascii=False))
+    finally:
+        store.close()
+
+
+@main.command("tip-push")
+@click.argument("investigation_id")
+@click.option("--db", default=str(DEFAULT_DB), help="Path to Kermion SQLite DB.")
+@click.option("--platform", type=click.Choice(["opencti", "misp"]), default="opencti", show_default=True)
+@click.option("--min-score", default=60.0, type=float, show_default=True)
+@click.option("--target-tlp", type=click.Choice([t.value for t in TLPLevel]), default=None)
+@click.option("--warninglist", "warninglists", multiple=True, type=click.Path(exists=True), help="MISP Warninglist JSON file(s).")
+@click.option("--out", "out_path", default=None, help="Optional file path to write the exported TIP JSON.")
+def tip_push_cmd(
+    investigation_id: str,
+    db: str,
+    platform: str,
+    min_score: float,
+    target_tlp: str | None,
+    warninglists: tuple[str, ...],
+    out_path: str | None,
+) -> None:
+    """Export a Hygiene-, Warninglist-, TLP-, and Decay-gated OpenCTI STIX 2.1 or MISP Event JSON (CF-085)."""
+    import json as _json
+
+    from .integrations import OpenCTIMISPBridge
+
+    store = DualGraphStore(db)
+    try:
+        bridge = OpenCTIMISPBridge()
+        tlp_obj = TLPLevel(target_tlp) if target_tlp else None
+        if platform == "misp":
+            res = bridge.push_misp_event(
+                store,
+                investigation_id,
+                min_decay_score=min_score,
+                target_tlp=tlp_obj,
+                warninglist_paths=list(warninglists) or None,
+            )
+        else:
+            res = bridge.push_opencti_stix_bundle(
+                store,
+                investigation_id,
+                min_decay_score=min_score,
+                target_tlp=tlp_obj,
+                warninglist_paths=list(warninglists) or None,
+            )
+        if out_path:
+            p = Path(out_path)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(_json.dumps(res.payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            click.echo(_json.dumps({**res.to_dict(include_payload=False), "written_path": str(p.resolve())}, indent=2, ensure_ascii=False))
+        else:
+            click.echo(_json.dumps(res.to_dict(include_payload=True), indent=2, ensure_ascii=False))
+    finally:
+        store.close()
+
+
+@main.command("export-detection-pr")
+@click.argument("investigation_id")
+@click.option("--db", default=str(DEFAULT_DB), help="Path to Kermion SQLite DB.")
+@click.option("--out-dir", default=None, help="Output directory for the Git-ready Detection-as-Code PR bundle.")
+@click.option("--min-score", default=60.0, type=float, show_default=True, help="Minimum IOC decay score for active rules.")
+@click.option("--goodware-dir", type=click.Path(exists=True, file_okay=False), default=None, help="Benign goodware directory for YARA-X FP gate.")
+@click.option("--existing-rules-dir", type=click.Path(exists=True, file_okay=False), default=None, help="Existing SOC rules directory for 3D DeTT&CT gap scoring.")
+def export_detection_pr_cmd(
+    investigation_id: str,
+    db: str,
+    out_dir: str | None,
+    min_score: float,
+    goodware_dir: str | None,
+    existing_rules_dir: str | None,
+) -> None:
+    """1-call Detection-as-Code & Hunting PR Packager: Sigma + SPL/KQL/ES|QL + unit tests + YARA-X FP gate + PEAK Hunt Cards (CF-086)."""
+    import json as _json
+
+    from .detections import DetectionPRPackager
+
+    store = DualGraphStore(db)
+    try:
+        res = DetectionPRPackager().build_pr_bundle(
+            store,
+            investigation_id,
+            out_dir=out_dir,
+            min_decay_score=min_score,
+            goodware_corpus_dir=goodware_dir,
+            existing_rules_dir=existing_rules_dir,
+        )
+        click.echo(_json.dumps(res.to_dict(include_files=False), indent=2, ensure_ascii=False))
+    finally:
+        store.close()
 
 
 if __name__ == "__main__":
