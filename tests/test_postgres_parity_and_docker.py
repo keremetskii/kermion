@@ -157,7 +157,7 @@ def test_postgres_store_lifecycle_and_audit_chain_verification() -> None:
 def test_postgres_schema_and_docker_compose_stack_integrity() -> None:
     root = Path(__file__).resolve().parent.parent
     schema_sql = SCHEMA_SQL_PATH.read_text(encoding="utf-8")
-    for required in ("hop_depth", "payload_canonical", "rsi_lessons", "dreamer_batches", "pivot_hygiene_cidrs"):
+    for required in ("hop_depth", "payload_canonical", "rsi_lessons", "dreamer_batches", "pivot_hygiene_cidrs", "entity_sightings"):
         assert required in schema_sql
 
     compose = (root / "docker-compose.yml").read_text(encoding="utf-8")

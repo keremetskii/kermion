@@ -282,6 +282,133 @@ class PostgresDualGraphStore:
         self.conn.commit()
         return self._row_to_entity(row)
 
+    def get_entity_by_value(self, entity_type: EntityType, value: str) -> EntityRecord | None:
+        norm = normalize_entity_value(entity_type, value)
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id::text, entity_type, canonical_value, display_label, tlp_level,
+                       pivot_quality_score, hygiene_status, hygiene_reason, attributes,
+                       valid_from::text, valid_to::text, first_observed_at::text, last_observed_at::text
+                FROM entities
+                WHERE entity_type = %s AND canonical_value = %s
+                """,
+                (entity_type.value, norm),
+            )
+            row = cur.fetchone()
+        return self._row_to_entity(row) if row else None
+
+    def record_entity_sighting(
+        self,
+        entity_id: str,
+        sighting_type: str = "positive",
+        source_name: str = "analyst",
+        investigation_id: str | None = None,
+        confidence: int = 80,
+        note: str | None = None,
+        observed_at: str | None = None,
+    ) -> dict[str, Any]:
+        sid = new_id()
+        now = utcnow_iso()
+        obs = observed_at or now
+        stype = str(sighting_type or "positive").strip().lower()
+        conf = max(0, min(100, int(confidence)))
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO entity_sightings
+                    (id, entity_id, investigation_id, sighting_type, source_name, confidence, note, observed_at, recorded_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (sid, entity_id, investigation_id, stype, source_name, conf, note, obs, now),
+            )
+        self.conn.commit()
+        self.append_audit(
+            event_type="entity_sighting_recorded",
+            actor=source_name,
+            payload={
+                "sighting_id": sid,
+                "entity_id": entity_id,
+                "sighting_type": stype,
+                "confidence": conf,
+                "observed_at": obs,
+                "note": note or "",
+            },
+            investigation_id=investigation_id,
+        )
+        return {
+            "id": sid,
+            "entity_id": entity_id,
+            "investigation_id": investigation_id,
+            "sighting_type": stype,
+            "source_name": source_name,
+            "confidence": conf,
+            "note": note,
+            "observed_at": obs,
+            "recorded_at": now,
+        }
+
+    def get_entity_sightings(self, entity_id: str) -> list[dict[str, Any]]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id::text, entity_id::text, investigation_id::text, sighting_type,
+                       source_name, confidence, note, observed_at::text, recorded_at::text
+                FROM entity_sightings
+                WHERE entity_id = %s
+                ORDER BY observed_at ASC, recorded_at ASC
+                """,
+                (entity_id,),
+            )
+            rows = cur.fetchall()
+        return [
+            {
+                "id": str(r["id"]),
+                "entity_id": str(r["entity_id"]),
+                "investigation_id": str(r["investigation_id"]) if r.get("investigation_id") else None,
+                "sighting_type": str(r["sighting_type"]),
+                "source_name": str(r["source_name"]),
+                "confidence": int(r["confidence"]),
+                "note": r.get("note"),
+                "observed_at": str(r["observed_at"]),
+                "recorded_at": str(r["recorded_at"]),
+            }
+            for r in rows
+        ]
+
+    def get_investigation_sightings(self, investigation_id: str) -> dict[str, list[dict[str, Any]]]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT s.id::text, s.entity_id::text, s.investigation_id::text,
+                                s.sighting_type, s.source_name, s.confidence, s.note,
+                                s.observed_at::text, s.recorded_at::text
+                FROM entity_sightings s
+                JOIN investigation_anchors a ON a.entity_id = s.entity_id
+                WHERE a.investigation_id = %s
+                ORDER BY s.observed_at ASC, s.recorded_at ASC
+                """,
+                (investigation_id,),
+            )
+            rows = cur.fetchall()
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            eid = str(r["entity_id"])
+            grouped.setdefault(eid, []).append(
+                {
+                    "id": str(r["id"]),
+                    "entity_id": eid,
+                    "investigation_id": str(r["investigation_id"]) if r.get("investigation_id") else None,
+                    "sighting_type": str(r["sighting_type"]),
+                    "source_name": str(r["source_name"]),
+                    "confidence": int(r["confidence"]),
+                    "note": r.get("note"),
+                    "observed_at": str(r["observed_at"]),
+                    "recorded_at": str(r["recorded_at"]),
+                }
+            )
+        return grouped
+
     def add_relationship(
         self,
         source_entity_id: str,

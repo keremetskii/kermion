@@ -259,3 +259,20 @@ CREATE TABLE IF NOT EXISTS tlp_sensitive_values (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sensitive_tlp ON tlp_sensitive_values (tlp_level);
+
+-- -----------------------------------------------------------------------------
+-- 9. IOC DECAY & SIGHTING LIFECYCLE (CF-084 — Append-Only Sighting History)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS entity_sightings (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    entity_id           UUID NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    investigation_id    UUID REFERENCES investigations(id) ON DELETE SET NULL,
+    sighting_type       TEXT NOT NULL CHECK (sighting_type IN ('positive', 'false_positive', 'expiration', 'reconfirm')),
+    source_name         TEXT NOT NULL DEFAULT 'analyst',
+    confidence          SMALLINT NOT NULL DEFAULT 80 CHECK (confidence BETWEEN 0 AND 100),
+    note                TEXT,
+    observed_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    recorded_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_entity_sightings_entity ON entity_sightings (entity_id, observed_at);
