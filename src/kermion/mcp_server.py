@@ -48,7 +48,7 @@ from .knowledge import KnowledgePack
 from .mcp_registry import TLP_RANK
 from .ml.clustering import CampaignArtifact, SemanticCampaignClusterer
 from .models import ACHRating, EntityType, ExplorationNodeType, HygieneAction, NodeStatus, PAPMode, TLPLevel
-from .org_context import evaluate_ssvc
+from .org_context import OrgContextProfile, evaluate_ssvc, triage_rfi_against_org
 from .packs.ai_threat_intel import (
     AdversarialAgentTraceAnalyzer,
     AgentTraceEvent,
@@ -68,8 +68,10 @@ from .reporting import (
     compile_factsheet_from_store,
     get_builtin_profile,
 )
+from .reporting.dual_brief import generate_dual_audience_briefs
 from .reporting.generator import load_persisted_report_sections
 from .reporting.html_report import render_interactive_html_report
+from .reporting.redactor import export_sanitized_share_bundle
 from .sidecar import SidecarInvestigationKernel
 from .storage import DualGraphStore
 from .telemetry.universal_ingest import UniversalTelemetryEngine
@@ -77,7 +79,7 @@ from .tradecraft import TradecraftPlaybookLibrary
 from .vti.poc_vetter import FakePoCScanner
 
 
-SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.6.0"}
+SERVER_INFO = {"name": "kermion-cti-mcp", "version": "0.7.0"}
 
 # Progressive Tool Disclosure profiles (CF-082, inspired by ARTEX toolcatalog.go + toolrag.go):
 # Cuts Turn-0 MCP schema context tax by ~65% when paired with commercial GTIG/SIEM/OpenCTI MCPs.
@@ -124,6 +126,9 @@ TOOLSET_PROFILES: dict[str, frozenset[str] | None] = {
             "manage_unc_cluster",
             "diff_cluster_profile",
             "translate_vendor_alias",
+            "triage_rfi_against_org",
+            "generate_dual_audience_brief",
+            "export_sanitized_share_bundle",
             "discover_kermion_tools",
         }
     ),
@@ -982,6 +987,55 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["name"],
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "triage_rfi_against_org",
+        "description": "Sidecar RFI Intake & Org Digital Twin Exposure Engine: converts vague executive/Slack RFIs into structured PIRs, Vendor-Babel alias expansions, deterministic Exposure Verdict (EXPOSED | PARTIAL | NOT_EXPOSED | UNKNOWN), SSVC urgency, and 3D DeTT&CT detection blind spots.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "Executive or SOC RFI question (e.g. 'Does UNC6201 / CVE-2026-41001 affect us?')."},
+                "org_profile_path": {"type": "string", "description": "Path to .kermion/org_profile.json (or provide inline org_profile)."},
+                "org_profile": {"type": "object", "description": "Optional inline Org Digital Twin JSON object."},
+                "investigation_id": {"type": "string", "description": "Optional explicit investigation ID to correlate."},
+                "existing_rules_dir": {"type": "string", "description": "Optional SOC rules dir for DeTT&CT gap scoring."},
+            },
+            "required": ["question"],
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "generate_dual_audience_brief",
+        "description": "Compile synchronized 1-Page CISO Risk-Decision Brief (zero raw IOC noise, exposure verdict, action + deadline) AND Technical SOC/IR Brief (defanged decay-gated IOCs, ATT&CK TTPs, receipts) from one verified [F#] FactSheet, linted with optional team house StyleProfile.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "org_profile_path": {"type": "string"},
+                "org_profile": {"type": "object"},
+                "rfi_question": {"type": "string"},
+                "house_style_path": {"type": "string"},
+                "existing_rules_dir": {"type": "string"},
+            },
+            "required": ["investigation_id"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "export_sanitized_share_bundle",
+        "description": "Bell-LaPadula TLP Downgrade & Regulatory Sharing Redactor: deterministically sanitizes an internal TLP:AMBER/RED case down to TLP:GREEN/CLEAR ISAC or EU NIS2 (24h Early Warning / 72h Incident Notification) bundle across all 8 encodings with fail-closed residual leak verification and a cryptographic Redaction Certificate.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "string"},
+                "target_tlp": {"type": "string", "enum": ["CLEAR", "GREEN"], "default": "GREEN"},
+                "share_profile": {"type": "string", "enum": ["isac_share", "nis2_24h", "nis2_72h"], "default": "isac_share"},
+                "extra_sensitive_tokens": {"type": "array", "items": {"type": "string"}},
+                "out_dir": {"type": "string", "description": "Optional output directory to write sanitized bundle + redaction_certificate.json."},
+            },
+            "required": ["investigation_id"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
 ]
 
@@ -2549,6 +2603,64 @@ class KermionMCPServer:
         if name == "translate_vendor_alias":
             tv = str(args["target_vendor"]) if args.get("target_vendor") else None
             return self._ok(self.alias_resolver.translate_vendor_babel(str(args["name"]), target_vendor=tv))
+
+        if name == "triage_rfi_against_org":
+            org: OrgContextProfile
+            if isinstance(args.get("org_profile"), dict):
+                org = OrgContextProfile.from_dict(dict(args["org_profile"]))
+            elif args.get("org_profile_path"):
+                org = OrgContextProfile.load_file(str(args["org_profile_path"]))
+            elif Path(".kermion/org_profile.json").is_file():
+                org = OrgContextProfile.load_file(".kermion/org_profile.json")
+            else:
+                org = OrgContextProfile(org_name="Unconfigured Organization", industry="General")
+            inv_id = str(args["investigation_id"]) if args.get("investigation_id") else None
+            if inv_id:
+                inv = self.store.get_investigation(inv_id)
+                if not inv or not self._is_tlp_visible(inv.tlp_level):
+                    return self._err("Investigation not found or blocked by TLP ceiling.")
+            res_t = triage_rfi_against_org(
+                self.store,
+                str(args["question"]),
+                org,
+                investigation_id=inv_id,
+                existing_rules_dir=str(args["existing_rules_dir"]) if args.get("existing_rules_dir") else None,
+            )
+            return self._ok(res_t.to_dict())
+
+        if name == "generate_dual_audience_brief":
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            org_p: OrgContextProfile | None = None
+            if isinstance(args.get("org_profile"), dict):
+                org_p = OrgContextProfile.from_dict(dict(args["org_profile"]))
+            elif args.get("org_profile_path"):
+                org_p = OrgContextProfile.load_file(str(args["org_profile_path"]))
+            res_db = generate_dual_audience_briefs(
+                self.store,
+                inv.id,
+                org_profile=org_p,
+                rfi_question=str(args["rfi_question"]) if args.get("rfi_question") else None,
+                house_style_path=str(args["house_style_path"]) if args.get("house_style_path") else None,
+                existing_rules_dir=str(args["existing_rules_dir"]) if args.get("existing_rules_dir") else None,
+            )
+            return self._ok(res_db.to_dict())
+
+        if name == "export_sanitized_share_bundle":
+            inv = self.store.get_investigation(str(args["investigation_id"]))
+            if not inv or not self._is_tlp_visible(inv.tlp_level):
+                return self._err("Investigation not found or blocked by TLP ceiling.")
+            target_tlp = TLPLevel(str(args.get("target_tlp", "GREEN")))
+            res_sh = export_sanitized_share_bundle(
+                self.store,
+                inv.id,
+                target_tlp=target_tlp,
+                share_profile=str(args.get("share_profile", "isac_share")),
+                extra_sensitive_tokens=[str(x) for x in (args.get("extra_sensitive_tokens") or [])] or None,
+                out_dir=str(args["out_dir"]) if args.get("out_dir") else None,
+            )
+            return self._ok(res_sh.to_dict(include_payload=True))
 
         return self._err(f"Unknown tool: {name}")
 

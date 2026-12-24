@@ -1956,5 +1956,87 @@ def unc_diff_cmd(cluster_code: str, db: str, json_out: bool) -> None:
         store.close()
 
 
+@main.command("triage-rfi")
+@click.argument("question")
+@click.option("--org-profile", type=click.Path(exists=True), required=True, help="Path to Org Digital Twin JSON/YAML profile.")
+@click.option("--db", default=str(DEFAULT_DB))
+@click.option("--investigation-id", default=None)
+def triage_rfi_cmd(question: str, org_profile: str, db: str, investigation_id: str | None) -> None:
+    """Triage an executive/SOC RFI against Kermion's Org Digital Twin + SSVC + DeTT&CT gaps (CF-090)."""
+    import json as _json
+    from .org_context import OrgContextProfile, triage_rfi_against_org
+
+    org = OrgContextProfile.load_file(org_profile)
+    store = DualGraphStore(db)
+    try:
+        res = triage_rfi_against_org(store, question, org, investigation_id=investigation_id)
+        click.echo(_json.dumps(res.to_dict(), indent=2, ensure_ascii=False))
+    finally:
+        store.close()
+
+
+@main.command("dual-brief")
+@click.argument("investigation_id")
+@click.option("--db", default=str(DEFAULT_DB))
+@click.option("--org-profile", type=click.Path(exists=True), default=None)
+@click.option("--house-style", type=click.Path(exists=True), default=None)
+@click.option("--out-dir", default=None, help="Optional directory to write ciso_brief.md and soc_brief.md.")
+def dual_brief_cmd(
+    investigation_id: str,
+    db: str,
+    org_profile: str | None,
+    house_style: str | None,
+    out_dir: str | None,
+) -> None:
+    """Generate synchronized 1-Page CISO Brief + Technical SOC Brief from one verified FactSheet (CF-091)."""
+    import json as _json
+    from .org_context import OrgContextProfile
+    from .reporting.dual_brief import generate_dual_audience_briefs
+
+    org = OrgContextProfile.load_file(org_profile) if org_profile else None
+    store = DualGraphStore(db)
+    try:
+        res = generate_dual_audience_briefs(store, investigation_id, org_profile=org, house_style_path=house_style)
+        if out_dir:
+            root = Path(out_dir)
+            root.mkdir(parents=True, exist_ok=True)
+            (root / "ciso_brief.md").write_text(res.ciso_brief_md, encoding="utf-8")
+            (root / "soc_brief.md").write_text(res.soc_brief_md, encoding="utf-8")
+        click.echo(_json.dumps(res.to_dict(), indent=2, ensure_ascii=False))
+    finally:
+        store.close()
+
+
+@main.command("export-sanitized-share")
+@click.argument("investigation_id")
+@click.option("--db", default=str(DEFAULT_DB))
+@click.option("--target-tlp", type=click.Choice(["CLEAR", "GREEN"]), default="GREEN", show_default=True)
+@click.option("--profile", "share_profile", type=click.Choice(["isac_share", "nis2_24h", "nis2_72h"]), default="isac_share", show_default=True)
+@click.option("--out-dir", default=None)
+def export_sanitized_share_cmd(
+    investigation_id: str,
+    db: str,
+    target_tlp: str,
+    share_profile: str,
+    out_dir: str | None,
+) -> None:
+    """Downgrade an internal AMBER/RED case into a sanitized GREEN/CLEAR ISAC or NIS2 bundle with Redaction Certificate (CF-092)."""
+    import json as _json
+    from .reporting.redactor import export_sanitized_share_bundle
+
+    store = DualGraphStore(db)
+    try:
+        res = export_sanitized_share_bundle(
+            store,
+            investigation_id,
+            target_tlp=TLPLevel(target_tlp),
+            share_profile=share_profile,
+            out_dir=out_dir,
+        )
+        click.echo(_json.dumps(res.to_dict(include_payload=False), indent=2, ensure_ascii=False))
+    finally:
+        store.close()
+
+
 if __name__ == "__main__":
     main()
