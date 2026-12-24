@@ -1,6 +1,6 @@
 # Kermion Product Research & Strategic Roadmap (`v0.4.0 → v1.0.0`)
 
-**Updated:** 2026-12-24 · **Baseline Release:** `v0.6.0` (`45` MCP tools · `11`-tool Sidecar, `135/135` tests, 7 eval tracks `A–G`, UNC Cluster Lifecycle & Track G 100% Precision)  
+**Updated:** 2026-12-24 · **Baseline Release:** `v0.7.0` (`48` MCP tools · `11`-tool Sidecar, `139/139` tests, 7 eval tracks `A–G`, 6 Formal Invariants, Org Twin RFI, CISO/SOC Dual Briefs & NIS2 Redactor)  
 **Product Thesis:** Enterprise and vendor CTI analysts already own Frontier LLM subscriptions (**Claude Code Enterprise**, **Gemini CLI**, **Cursor**) and internal/commercial MCP servers (**GTIG/VirusTotal Enterprise**, **Splunk/BigQuery/Sentinel SIEM**, **CrowdStrike/Defender EDR**, **OpenCTI**, **MISP**). Kermion is **not** another noisy SIEM or fragile free-OSINT scraper—it is the **semi-autonomous cognitive investigation kernel & mandatory security sidecar** layered *on top* of the analyst's existing LLM + MCP stack.
 
 ---
@@ -97,7 +97,7 @@ Each goal maps directly to one or more practitioner pain points above and keeps 
 
 ---
 
-### Goal 4 (`v0.7.0` · Sprint 22): Closing the CISO "Value-Influence Gap", RFI Automation & Safe Sharing
+### Goal 4 (`v0.7.0` · Sprint 20 — COMPLETED): Closing the CISO "Value-Influence Gap", RFI Automation & Safe Sharing
 *Solves **P6 (Executive Impact & Fire-Drill RFIs)** and **P7 (TLP/NIS2 Sharing Friction)**.*
 
 1. **`CF-090` — Sidecar RFI Intake & Org Digital Twin Exposure Engine (`triage_rfi_against_org`):**

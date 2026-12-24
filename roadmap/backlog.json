@@ -1,6 +1,6 @@
 {
   "project": "Kermion (ARTEX for CTI)",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "updated_at": "2026-12-24",
   "epics": [
     {
@@ -1000,7 +1000,7 @@
       "epic": "E08",
       "title": "Sidecar RFI Intake & Org Digital Twin Exposure Engine (triage_rfi_against_org mapping CVEs/TTPs to CPE/SBOM/ASNs/DeTT&CT coverage + SSVC urgency)",
       "phase": "v0.7",
-      "status": "next_up",
+      "status": "done",
       "priority": "P0",
       "data_mode": "Local",
       "module": "src/kermion/org_context.py + src/kermion/mcp_server.py"
@@ -1010,17 +1010,17 @@
       "epic": "E05",
       "title": "Dual-Audience Synchronized Output (1-Page CISO Risk-Decision Brief + Technical SOC Brief) with Team House-Style Profile Extraction",
       "phase": "v0.7",
-      "status": "planned",
+      "status": "done",
       "priority": "P1",
       "data_mode": "Local",
-      "module": "src/kermion/reporting/"
+      "module": "src/kermion/reporting/dual_brief.py"
     },
     {
       "id": "CF-092",
       "epic": "E03",
       "title": "Bell-LaPadula TLP Downgrade & Regulatory Sharing Redactor (AMBER -> GREEN/CLEAR ISAC & NIS2 24h/72h sanitized export with Redaction Certificate)",
       "phase": "v0.7",
-      "status": "planned",
+      "status": "done",
       "priority": "P0",
       "data_mode": "Local",
       "module": "src/kermion/reporting/redactor.py"
@@ -1030,7 +1030,7 @@
       "epic": "E10",
       "title": "Multi-Analyst PostgreSQL 16 Live Team Mode & Interactive Case Cockpit UI (1-click Retract, Approve Dreamer, ACH Flip-Test & Live Graph)",
       "phase": "v0.8",
-      "status": "planned",
+      "status": "next_up",
       "priority": "P1",
       "data_mode": "Local/Docker",
       "module": "src/kermion/web/ + src/kermion/storage_pg.py"

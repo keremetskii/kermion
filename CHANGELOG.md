@@ -2,6 +2,22 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.7.0] - 2026-12-24
+
+**Org Digital Twin RFI Automation, Dual-Audience CISO/SOC Briefs & Bell-LaPadula TLP Downgrade / NIS2 Redactor (`Goal 4`).** Closes the CISO "value-influence gap" and regulatory/ISAC sharing friction with mathematically verified zero-leak TLP downgrade redaction.
+
+### Added
+- **Sidecar RFI Intake & Org Digital Twin Exposure Engine (`src/kermion/org_context.py`, `CF-090`):**
+  - `triage_rfi_against_org()` converts vague executive/Slack RFIs into structured PIRs, expands actor names via Vendor-Babel (`AliasResolver`), matches against CPE/SBOM (normalizing underscore-delimited CPE product tokens like `connect_secure` against prose), owned ASNs, domains/brand lookalikes, and critical vendors, returning a deterministic Exposure Verdict (`EXPOSED | PARTIAL | NOT_EXPOSED | UNKNOWN`), CISA/CERT-CC SSVC urgency, and 3D DeTT&CT detection blind spots.
+- **Dual-Audience Synchronized Deliverables (`src/kermion/reporting/dual_brief.py`, `CF-091`):**
+  - `generate_dual_audience_briefs()` compiles simultaneously from one `[F#]` FactSheet: (1) a 1-page **CISO Risk-Decision Brief** (exposure verdict, action + owner + deadline, zero raw IP/hash noise) and (2) a **Technical SOC/IR Action Brief** (defanged active decay-gated IOCs, ATT&CK TTPs, receipts), both validated through Kermion's 5-tier `CTIReportLinter` + optional team `house_style.json`.
+- **Bell-LaPadula TLP Downgrade & Regulatory Sharing Redactor (`src/kermion/reporting/redactor.py`, `CF-092`):**
+  - `BellLaPadulaRedactor` + `export_sanitized_share_bundle()` downgrades `TLP:AMBER`/`AMBER+STRICT`/`RED` investigations into `TLP:GREEN`/`CLEAR` ISAC or **EU NIS2 (24h Early Warning / 72h Incident Notification)** bundles—scrubbing registered `tlp_sensitive_values`, RFC1918/metadata IPs, and internal hosts across all 8 encodings with fail-closed residual leak verification and a SHA-256 **Redaction Certificate**.
+- **Formal Invariant 6 (`tests/test_formal_kernel_invariants.py`):**
+  - 100 randomized multi-encoding adversarial fuzz trials verifying `0` victim-token leaks when downgrading `RED -> CLEAR`.
+- **MCP v2 Tools (`48` Total, `11` Lean in `--toolset sidecar`) & CLI (`mcp_server.py`, `cli.py`, `tests/test_org_rfi_dual_brief_and_redactor.py`):**
+  - Added `triage_rfi_against_org`, `generate_dual_audience_brief`, and `export_sanitized_share_bundle` plus `kermion triage-rfi`, `kermion dual-brief`, and `kermion export-sanitized-share`.
+
 ## [0.6.0] - 2026-12-24
 
 **Vendor-Grade `UNC` Intrusion-Set Lifecycle, Vendor-Babel Alias Graph, Living Actor Semantic Diffing & Track G Benchmark (`Goal 3`).** Brings frontline vendor threat-tracking discipline (multi-case `UNC` clustering with anti-commodity-conflation gates and audited merges/splits/graduations) into Kermion's Dual-Graph.
