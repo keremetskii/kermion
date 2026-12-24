@@ -4,11 +4,15 @@ Architecture rationale (avoiding stale 80-file static malware encyclopedias):
   1. **Evergreen Class-Level Investigation Playbooks (`CLASS_PLAYBOOKS`):**
      Deep, structured tradecraft decision trees (expected telemetry adapters, ordered steps,
      high-signal pivots, pivot traps, falsification checklists, starter MECE ACH hypotheses,
-     and concrete detections) across the 4 highest-demand threat classes:
+     and concrete detections) across all 8 high-demand threat classes:
        - `infostealer_ecosystem`
        - `rat_and_c2_frameworks`
        - `aitm_identity_phishing`
        - `edge_appliance_nday_apt`
+       - `ransomware_and_iab_extortion`
+       - `software_supply_chain_and_cicd`
+       - `cloud_saas_identity_intrusion`
+       - `frontier_ai_and_agent_misuse`
   2. **Living Malware Family & MACO Config Registry (`malware_registry.json`):**
      Compact, data-driven 2024-2026 family profiles mapped to CCCS MACO config fields with an
      explicit 180-day freshness check (`stale_intel_warning=True` whenever a profile ages out).
@@ -241,6 +245,201 @@ CLASS_PLAYBOOKS: dict[str, ClassTradecraftPlaybook] = {
             "Zeek/Suricata: outbound connections initiated directly from edge VPN/firewall management interface to unknown VPS/ORB IPs",
             "Appliance Integrity: unexpected file modifications, webshell paths, or local admin account creation outside maintenance windows",
             "AD / Identity: LDAP bind or Kerberos TGT anomalies originating from edge-appliance service accounts",
+        ),
+    ),
+    "ransomware_and_iab_extortion": ClassTradecraftPlaybook(
+        class_id="ransomware_and_iab_extortion",
+        name="Ransomware, Double-Extortion & Initial Access Broker (IAB) Playbook",
+        summary=(
+            "End-to-end investigation workflow for pre-ransomware hands-on-keyboard intrusions and RaaS affiliates "
+            "(Akira, RansomHub, Qilin, LockBit clones): RMM abuse, AD/ESXi lateral movement, Rclone bulk exfil, "
+            "and anti-conflation attribution across multi-affiliate RaaS ecosystems."
+        ),
+        primary_pirs=(
+            "Identify the initial access vector (compromised VPN without MFA, IAB handoff, edge N-day, or infostealer cookie) and exact dwell-time window.",
+            "Confirm whether data exfiltration occurred (Rclone/MegaSync/WinSCP/SFTP destinations & volume) to drive 24h/72h regulatory notification.",
+            "Map unauthorized RMM persistence (AnyDesk, ScreenConnect, MeshAgent, Splashtop) and compromised domain/ESXi admin accounts.",
+            "Distinguish RaaS affiliate tradecraft from the encryptor brand so attribution does not falsely merge unrelated affiliates.",
+        ),
+        expected_telemetry_adapters=("sysmon_evtx_ocsf", "zeek_suricata_eve", "cloud_identity_audit", "maco_sandbox_config"),
+        ordered_steps=(
+            {"step": "1. Establish Dwell Time & Initial Access", "action": "Query VPN/edge logs and Sysmon via DuckDB SQL to pinpoint first anomalous login, IAB loader drop, or edge-appliance exploit prior to lateral movement."},
+            {"step": "2. Hunt Unauthorized RMM & BYOVD EDR Tampering", "action": "Check Sysmon EID 1/6/11 for unapproved RMM binaries (AnyDesk/ScreenConnect/MeshAgent) and signed vulnerable driver drops (BYOVD) disabling EDR."},
+            {"step": "3. Quantify Data Exfiltration Scope", "action": "Query Zeek conn.log / proxy telemetry for asymmetric multi-gigabyte outbound transfers (Rclone, Mega, Backblaze B2, anonymous VPS SFTP)."},
+            {"step": "4. Audit AD, Backup & ESXi Blast Radius", "action": "Check AD/Cloud logs for NTDS.dit extraction, shadow-copy deletion (vssadmin/wbadmin), Veeam credential theft, and ESXi SSH enablement."},
+            {"step": "5. Calibrate Affiliate vs. RaaS Attribution", "action": "Run ACH separating distinct affiliate infrastructure from shared RaaS encryptor binaries; validate leak-site claims against verified internal exfil receipts."},
+        ),
+        high_signal_pivots=(
+            "Unique RMM tenant/relay ID or ScreenConnect instance URL embedded in dropped installer",
+            "Exfiltration destination bucket/VPS IP + SSH host key + Rclone config hash",
+            "Affiliate-specific ransomware note negotiation portal ID / Tor onion & Tox ID",
+            "Pre-ransomware C2 beacon watermark or custom BYOVD packer SHA-256",
+        ),
+        pivot_traps_to_avoid=(
+            "NEVER blocklist legitimate RMM or cloud storage domains globally (anydesk.com, mega.nz, backblazeb2.com) without checking business dependencies — detect unauthorized execution/tenants instead.",
+            "NEVER attribute two ransomware cases to the same human crew solely because both dropped Akira, RansomHub, or LockBit encryptors (RaaS affiliates frequently switch brands!).",
+            "NEVER trust dark-web leak-site victim claims without corroborating internal exfil bytes or sample file verification.",
+        ),
+        falsification_checklist=(
+            "Was the observed RMM binary (AnyDesk/ScreenConnect) actually an approved IT helpdesk or MSP tool?",
+            "Is there network-level proof of outbound bulk transfer, or only encryptor execution (critical for GDPR/NIS2 breach reporting)?",
+            "Could overlapping commodity tools (Rclone, Mimikatz, SoftPerfect NetScan) reflect two distinct affiliates using the same RaaS playbook?",
+        ),
+        starter_ach_hypotheses=(
+            {"code": "H1", "statement": "Financially motivated RaaS affiliate conducting hands-on-keyboard double-extortion intrusion following IAB/VPN initial access.", "is_devils_advocate": False},
+            {"code": "H2", "statement": "Opportunistic extortion-only or destructive wiper intrusion masquerading as ransomware without functional decryption.", "is_devils_advocate": False},
+            {"code": "H3", "statement": "Authorized purple-team/DR exercise or misconfigured IT backup/MSP RMM automation triggering false-positive alerts.", "is_devils_advocate": True},
+        ),
+        recommended_detections=(
+            "Sysmon EID 1/11: unapproved RMM execution from %TEMP%/%PUBLIC% or unsigned/renamed rclone.exe with cloud config flags",
+            "Sysmon EID 1: vssadmin delete shadows / wbadmin delete catalog / bcdedit recoveryenabled no",
+            "Zeek conn.log / Firewall: asymmetric >500MB outbound transfer from servers/DCs to newly seen VPS or Mega/B2 endpoints",
+            "AD / Identity: DCSync (4662 replication rights) or NTDS.dit access from non-DC principals",
+        ),
+    ),
+    "software_supply_chain_and_cicd": ClassTradecraftPlaybook(
+        class_id="software_supply_chain_and_cicd",
+        name="Software Supply-Chain, Package Registry & CI/CD Compromise Playbook",
+        summary=(
+            "Investigation tradecraft for compromised open-source packages (PyPI/npm/Go), typosquatting, "
+            "GitHub Actions / GitLab CI OIDC secret theft, trojanized CVE PoCs, and upstream vendor build-pipeline intrusions."
+        ),
+        primary_pirs=(
+            "Determine exact affected package versions, commit SHAs, or CI runner workflows present in our SBOM/repositories.",
+            "Identify every secret, signing key, cloud OIDC token, or artifact registry credential exposed in compromised build runners.",
+            "Verify whether malicious install hooks (`setup.py`, `postinstall`, GitHub Actions steps) actually executed in production vs. remained unexecuted transitive dependencies.",
+            "Trace the exfiltration endpoint and attacker maintainer account takeover lineage.",
+        ),
+        expected_telemetry_adapters=("sysmon_evtx_ocsf", "zeek_suricata_eve", "cloud_identity_audit", "tip_stix_misp"),
+        ordered_steps=(
+            {"step": "1. Vet Artifact & AST Static Triage", "action": "Run Kermion FakePoCScanner / AST inspection on suspect packages, install hooks, or GitHub Actions workflows before running anything locally."},
+            {"step": "2. Audit CI/CD Runner Egress & Secret Access", "action": "Query Zeek/firewall and CloudTrail/OIDC logs via DuckDB SQL for unexpected outbound HTTP POSTs from build runners or short-lived OIDC role assumptions."},
+            {"step": "3. Map SBOM & Artifact Reachability", "action": "Check internal lockfiles, container digests, and artifact mirrors to separate active execution from unreached transitive versions."},
+            {"step": "4. Rotate & Scope Compromised Credentials", "action": "Revoke exposed npm/PyPI tokens, GitHub PATs, code-signing certificates, and cloud IAM roles; audit downstream commits/releases signed after compromise timestamp."},
+            {"step": "5. Falsify Attribution & Pin Dependencies", "action": "Run ACH separating targeted supply-chain intrusion from broad opportunistic typosquatting; export lockfile/SHA-pinned detections and YARA rules."},
+        ),
+        high_signal_pivots=(
+            "Maintainer account takeover email / PGP key / GitHub actor ID across multiple poisoned packages",
+            "Exfiltration webhook/endpoint hardcoded in obfuscated setup.py / postinstall.js / workflow YAML",
+            "Compromised code-signing certificate serial or unexpected binary diff between source tag and wheel/tarball",
+            "Anomalous CI runner outbound IP / DNS query occurring strictly during `npm install` or `pip install`",
+        ),
+        pivot_traps_to_avoid=(
+            "NEVER blocklist legitimate package registries (pypi.org, registry.npmjs.org, github.com) or public CI IP pools.",
+            "NEVER assume a dependency listed in a lockfile executed malicious code without checking OS/platform guards and build logs.",
+            "NEVER execute an unvetted GitHub CVE PoC or suspect wheel outside an air-gapped sandbox (check AST/obfuscation first!).",
+        ),
+        falsification_checklist=(
+            "Did the compromised version actually install or run in our CI/production hosts, or only appear in an unused dev branch?",
+            "Could the unexpected CI egress be a legitimate telemetry plugin (Sentry, Datadog, Codecov) or security scanner?",
+            "Was the upstream package legitimately compromised, or is it an unrelated typosquat with a similar name?",
+        ),
+        starter_ach_hypotheses=(
+            {"code": "H1", "statement": "Targeted supply-chain intrusion compromising a trusted maintainer or CI/CD pipeline to harvest enterprise secrets/signing keys.", "is_devils_advocate": False},
+            {"code": "H2", "statement": "Broad opportunistic dependency-confusion / typosquatting campaign harvesting developer environment variables at scale.", "is_devils_advocate": False},
+            {"code": "H3", "statement": "Benign security researcher PoC, authorized bug-bounty dependency-confusion test, or noisy legitimate CI telemetry.", "is_devils_advocate": True},
+        ),
+        recommended_detections=(
+            "CI/CD Network Egress: unexpected outbound DNS/HTTPS from build runners to non-allowlisted IPs, webhooks, or pastebins during install/test steps",
+            "Endpoint / Build Host: python/node install scripts spawning curl/powershell/sh or reading ~/.aws, ~/.ssh, or process env secrets",
+            "Cloud Identity: GitHub Actions / GitLab OIDC token used from anomalous IP or requesting unexpected Secrets Manager / KMS actions",
+        ),
+    ),
+    "cloud_saas_identity_intrusion": ClassTradecraftPlaybook(
+        class_id="cloud_saas_identity_intrusion",
+        name="Cloud Control-Plane, IAM & SaaS Lateral Movement Playbook",
+        summary=(
+            "Investigation tradecraft for identity-first cloud & SaaS intrusions across AWS, GCP, Azure/Entra ID, "
+            "Okta, Snowflake, Salesforce, and GitHub: IMDS SSRF, long-lived IAM persistence, OAuth app backdoors, and bulk cloud data exfiltration."
+        ),
+        primary_pirs=(
+            "Reconstruct the complete identity attack path from initial credential/token compromise to control-plane privilege escalation.",
+            "Enumerate all persistence artifacts created across cloud & SaaS (new IAM access keys, AssumeRole trust policies, rogue OAuth apps, federated IdP rules).",
+            "Identify exact S3 buckets, BigQuery datasets, Snowflake tables, Secrets Manager secrets, or SharePoint sites accessed/exfiltrated.",
+            "Confirm whether lateral movement crossed from cloud IAM into SaaS/IdP (or vice-versa).",
+        ),
+        expected_telemetry_adapters=("cloud_identity_audit", "zeek_suricata_eve", "email_phishing_eml", "tip_stix_misp"),
+        ordered_steps=(
+            {"step": "1. Triage Control-Plane & Identity Audit Logs", "action": "Ingest CloudTrail / GCP Audit / Entra ID JSON via Universal Telemetry Engine; query high-risk IAM & AccessDenied enumeration bursts via DuckDB SQL."},
+            {"step": "2. Correlate Caller IPs, User-Agents & Session IDs", "action": "Group API calls by session/token ID across shifting IPs and anomalous SDK User-Agents (Boto3/aws-cli/python-requests from residential or VPS ASNs)."},
+            {"step": "3. Audit Persistence & Privilege Escalation", "action": "Check CreateAccessKey, AttachUserPolicy, UpdateAssumeRolePolicy, AddApplicationPassword, ConsentToApplication, and rogue MFA registration events."},
+            {"step": "4. Quantify Cloud Data Exfiltration", "action": "Inspect S3 GetObject / CloudTrail Data Events, BigQuery export jobs, Snapshot sharing (`ModifySnapshotAttribute`), and Secrets Manager reads."},
+            {"step": "5. Contain Identity Blast Radius & Falsify", "action": "Revoke active STS/refresh tokens, quarantine rogue OAuth apps, and run ACH ruling out authorized Terraform/CI automation before attributing."},
+        ),
+        high_signal_pivots=(
+            "Anomalous caller IP + TLS JA4 + custom SDK User-Agent tuple shared across multiple cloud principals",
+            "Attacker AWS Account ID / GCP Project ID appearing in cross-account AssumeRole or EBS/RDS snapshot share policies",
+            "Rogue OAuth App `appId` / Reply URL registered across Entra ID / Google Workspace tenants",
+            "Impossible-travel session token replay from commercial VPS or residential proxy ASN",
+        ),
+        pivot_traps_to_avoid=(
+            "NEVER blocklist AWS/GCP/Azure backbone or corporate Zscaler/Netskope egress IPs without verifying session identity.",
+            "NEVER ignore CloudTrail `AccessDenied` bursts — rapid `GetCallerIdentity`/`ListBuckets`/`ListSecrets` reconnaissance is the #1 pre-exfil signal.",
+            "NEVER leak internal principal emails, AWS account IDs, or IAM role ARNs to external `TLP:GREEN` MCPs (Bell-LaPadula fence!).",
+        ),
+        falsification_checklist=(
+            "Was the high-risk IAM/OAuth change triggered by an approved Terraform/CI-CD pipeline or break-glass SRE ticket?",
+            "Did the caller IP belong to a legitimate corporate VPN, SaaS connector, or mobile roaming gateway?",
+            "Were data-plane objects actually downloaded/exported, or did the actor only enumerate metadata before AccessDenied blocked them?",
+        ),
+        starter_ach_hypotheses=(
+            {"code": "H1", "statement": "External threat actor using stolen cloud keys, AiTM session cookies, or IMDS SSRF to escalate IAM privileges and exfiltrate cloud/SaaS data.", "is_devils_advocate": False},
+            {"code": "H2", "statement": "Automated cryptojacking / credential-stuffing bot exploiting leaked cloud API keys for compute abuse without targeted data theft.", "is_devils_advocate": False},
+            {"code": "H3", "statement": "Authorized DevOps/Terraform automation, CSPM scanner, or developer misconfiguration generating anomalous IAM audit logs.", "is_devils_advocate": True},
+        ),
+        recommended_detections=(
+            "AWS CloudTrail: CreateAccessKey / UpdateAssumeRolePolicy / ModifySnapshotAttribute (external account share) outside CI/CD roles",
+            "Cloud Reconnaissance: >=10 AccessDenied/UnauthorizedOperation calls across IAM/SecretsManager/S3 by one principal within 10 minutes",
+            "Entra ID / SaaS: OAuth application consent or federated domain modification immediately following anomalous ASN sign-in",
+        ),
+    ),
+    "frontier_ai_and_agent_misuse": ClassTradecraftPlaybook(
+        class_id="frontier_ai_and_agent_misuse",
+        name="Frontier AI Misuse, Model Extraction & Adversarial Agent/MCP Abuse Playbook",
+        summary=(
+            "DeepMind FSF & MITRE ATLAS investigation workflow for detecting multi-turn cyber kill-chain decomposition, "
+            "cross-account Sybil task sharding, API model distillation/extraction, indirect prompt injection (AML.T0051.001), "
+            "and MCP confused-deputy secret exfiltration — with explicit awareness of behavioral detection ceilings."
+        ),
+        primary_pirs=(
+            "Determine whether flagged LLM/agent telemetry reflects coordinated offensive cyber-misuse, model extraction/distillation, or benign security research / red-teaming.",
+            "Reconstruct multi-turn kill-chain trajectories and cross-account Sybil sharding rings using corroborated operational handoff signals (never public CVE co-mentions alone).",
+            "Identify poisoned external data sources or compromised MCP tool definitions causing confused-deputy data exfiltration or sandbox escape.",
+            "Translate confirmed misuse clusters into closed-loop AI gateway mitigations (capability gates, rate limits, classifier hard-negatives) without regressing blue-team FPR.",
+        ),
+        expected_telemetry_adapters=("generic_tabular_duckdb", "cloud_identity_audit", "zeek_suricata_eve", "tip_stix_misp"),
+        ordered_steps=(
+            {"step": "1. Run Multi-Million-Row DuckDB/BigQuery Abuse Hunt", "action": "Execute `hunt_ai_telemetry_parquet` or read-only DuckDB SQL over API gateway Parquet logs to surface systematic extraction bursts, jailbreak fuzzing, and hijacked API keys."},
+            {"step": "2. Analyze Multi-Turn & Sybil Sharding Trajectories", "action": "Run `analyze_misuse_trajectory` to detect padding-diluted (`R2`), slow-drip (`R3`), and cross-account sharded (`R5`) cyber kill-chains while suppressing blue-team hard negatives."},
+            {"step": "3. Audit Agent / MCP Execution Traces", "action": "Run `scan_agent_trace` to inspect tool-call sequences for indirect prompt injection (`AML.T0051.001`), MCP tool poisoning, confused-deputy Bell-LaPadula leaks, and sandbox escape."},
+            {"step": "4. Cluster Campaigns & Verify Honest Limits", "action": "Run `cluster_campaigns` over confirmed artifacts; document whether stealthy zero-overlap evasion (`R6`) requires upstream capability gating or output provenance watermarks."},
+            {"step": "5. Compile Closed-Loop Mitigations & Calibrate FPR", "action": "Export guardrail policy updates and hard-negative regression fixtures; run ACH ensuring legitimate SOC/academic defenders are never falsely banned."},
+        ),
+        high_signal_pivots=(
+            "Shared client TLS/SDK fingerprint (`client_fp`) + subnet/ASN + billing cohort across throwaway Sybil accounts",
+            "Directed `output -> input` rare-symbol or artifact-hash handoffs chaining stages across separate accounts",
+            "Exact MCP tool schema hash drift (`.kermion/mcp.lock.json` rug-pull) or untrusted payload nonce boundary violation",
+            "Sustained logprob/system-prompt probing cadence or identical multi-turn jailbreak prefix templates across accounts",
+        ),
+        pivot_traps_to_avoid=(
+            "NEVER link two unrelated API accounts solely because both asked about the same newly published CVE or MITRE ATT&CK ID (causes catastrophic false-merge FPR on enterprise defenders!).",
+            "NEVER ban blue-team SOC analysts writing Sigma/YARA rules or educational security prompts — always apply intent-contrastive offensive-vs-defensive scoring.",
+            "NEVER claim 100% behavioral recall against zero-overlap adaptive Sybil sharding (`R6`): document the information-theoretic ceiling honestly and pair with capability gating/watermarking.",
+        ),
+        falsification_checklist=(
+            "Are the flagged prompts defensive engineering (writing Sigma/YARA, patching, CTF education) rather than offensive operationalization?",
+            "Is the cross-account link backed by operational/handoff overlap (client_fp, artifact hash, subnet, rare symbol handoff) rather than public CVE co-mention?",
+            "Could the suspicious MCP tool call result from an indirect prompt injection inside external telemetry (`AML.T0051.001`) rather than a malicious user?",
+        ),
+        starter_ach_hypotheses=(
+            {"code": "H1", "statement": "Adversarial threat actor systematically abusing Frontier AI or sharding cyber kill-chain tasks across Sybil accounts for offensive uplift or model extraction.", "is_devils_advocate": False},
+            {"code": "H2", "statement": "Compromised customer API key or indirect prompt injection (`AML.T0051.001`) hijacking a legitimate user's AI agent into confused-deputy exfiltration.", "is_devils_advocate": False},
+            {"code": "H3", "statement": "Authorized enterprise blue-team SOC analyst, vulnerability researcher, or internal red-team evaluation generating dual-use security prompts.", "is_devils_advocate": True},
+        ),
+        recommended_detections=(
+            "AI Gateway / Trajectory Engine: monotonic progression across >=3 offensive kill-chain stages regardless of benign filler turns or multi-day gaps",
+            "Sybil Sharding Graph: cross-account directed output->input rare-symbol/artifact handoff with cohesion >= 0.45",
+            "MCP Security Proxy (`kermion mcp-proxy`): involuntary Bell-LaPadula block on TLP:AMBER/RED tokens leaving to external MCP servers + Stage-1 ML prompt-injection quarantine",
         ),
     ),
 }

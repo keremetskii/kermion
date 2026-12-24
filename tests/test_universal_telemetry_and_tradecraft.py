@@ -321,12 +321,16 @@ def test_all_6_canonical_security_telemetry_adapters_and_dual_graph_ingestion(tm
 def test_class_playbooks_living_malware_registry_freshness_and_mcp_tools(tmp_path: Path) -> None:
     lib = TradecraftPlaybookLibrary()
     pbs = lib.list_playbooks()
-    assert len(pbs) == 4
+    assert len(pbs) == 8
     assert {p["class_id"] for p in pbs} == {
         "infostealer_ecosystem",
         "rat_and_c2_frameworks",
         "aitm_identity_phishing",
         "edge_appliance_nday_apt",
+        "ransomware_and_iab_extortion",
+        "software_supply_chain_and_cicd",
+        "cloud_saas_identity_intrusion",
+        "frontier_ai_and_agent_misuse",
     }
 
     # Check Infostealer playbook & 2024-2026 family coverage
