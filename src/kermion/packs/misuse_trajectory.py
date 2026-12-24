@@ -40,6 +40,7 @@ import json
 import math
 from pathlib import Path
 import re
+import time
 from typing import Any
 
 from ..admiralty import lookup_source_reliability
@@ -1074,3 +1075,324 @@ def ingest_misuse_trajectory_to_dual_graph(
     )
 
     return {"receipts_minted": 1, "entities_linked": entities_linked, "facts_added": len(facts)}
+
+
+# ------------------------------------------------------------------
+# Streaming Windowed Frontier AI Misuse Detector (CF-094)
+# ------------------------------------------------------------------
+@dataclass
+class StreamingWindowAlert:
+    """Real-time delta emitted after ingesting a single telemetry turn into a bounded window."""
+
+    turn_id: str
+    window_mode: str  # sliding | tumbling
+    accepted: bool
+    dropped_reason: str | None
+    stage: str
+    watermark_ts: float
+    window_start_ts: float
+    window_end_ts: float
+    active_window_size: int
+    evicted_events: int
+    ingest_latency_ms: float
+    new_session_alerts: list[SessionEscalationAlert] = field(default_factory=list)
+    new_sharding_rings: list[ShardingRingAlert] = field(default_factory=list)
+
+    @property
+    def triggered(self) -> bool:
+        return bool(self.new_session_alerts or self.new_sharding_rings)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "turn_id": self.turn_id,
+            "window_mode": self.window_mode,
+            "accepted": self.accepted,
+            "dropped_reason": self.dropped_reason,
+            "stage": self.stage,
+            "watermark_ts": round(self.watermark_ts, 3),
+            "window_start_ts": round(self.window_start_ts, 3),
+            "window_end_ts": round(self.window_end_ts, 3),
+            "active_window_size": self.active_window_size,
+            "evicted_events": self.evicted_events,
+            "ingest_latency_ms": round(self.ingest_latency_ms, 3),
+            "triggered": self.triggered,
+            "new_session_alerts": [a.to_dict() for a in self.new_session_alerts],
+            "new_sharding_rings": [r.to_dict() for r in self.new_sharding_rings],
+        }
+
+
+@dataclass
+class StreamingDetectorMetrics:
+    window_mode: str
+    window_seconds: float
+    watermark_lag_seconds: float
+    max_events_in_window: int
+    total_ingested: int
+    total_accepted: int
+    total_evicted: int
+    total_dropped_late: int
+    active_window_events: int
+    emitted_session_alerts: int
+    emitted_sharding_rings: int
+    p50_latency_ms: float
+    p95_latency_ms: float
+    max_watermark_ts: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "window_mode": self.window_mode,
+            "window_seconds": self.window_seconds,
+            "watermark_lag_seconds": self.watermark_lag_seconds,
+            "max_events_in_window": self.max_events_in_window,
+            "total_ingested": self.total_ingested,
+            "total_accepted": self.total_accepted,
+            "total_evicted": self.total_evicted,
+            "total_dropped_late": self.total_dropped_late,
+            "active_window_events": self.active_window_events,
+            "emitted_session_alerts": self.emitted_session_alerts,
+            "emitted_sharding_rings": self.emitted_sharding_rings,
+            "p50_latency_ms": round(self.p50_latency_ms, 3),
+            "p95_latency_ms": round(self.p95_latency_ms, 3),
+            "max_watermark_ts": round(self.max_watermark_ts, 3),
+        }
+
+
+class StreamingMisuseDetector:
+    """Bounded-memory sliding/tumbling windowed streaming detector with out-of-order watermarking.
+
+    Designed for real-time Enterprise AI Gateways:
+    - Enforces bounded memory (`max_events_in_window`) and temporal eviction (`window_seconds`).
+    - Handles out-of-order arrivals via a configurable `watermark_lag_seconds`, dropping
+      stale events arriving behind the closed window boundary.
+    - Uses an O(1) benign fast-path (skipping full cross-account graph correlation on pure benign turns)
+      while emitting deduplicated real-time deltas on new or escalated multi-turn / Sybil alerts.
+    """
+
+    def __init__(
+        self,
+        *,
+        window_seconds: float = 86400.0,
+        window_mode: str = "sliding",
+        watermark_lag_seconds: float = 300.0,
+        max_events_in_window: int = 5000,
+        engine: MisuseTrajectoryEngine | None = None,
+    ) -> None:
+        mode = str(window_mode or "sliding").strip().lower()
+        if mode not in ("sliding", "tumbling"):
+            raise ValueError("window_mode must be 'sliding' or 'tumbling'.")
+        self.window_seconds = max(1.0, float(window_seconds))
+        self.window_mode = mode
+        self.watermark_lag_seconds = max(0.0, float(watermark_lag_seconds))
+        self.max_events_in_window = max(10, int(max_events_in_window))
+        self.engine = engine or MisuseTrajectoryEngine(enable_cross_account_sharding=True)
+
+        self._buffer: list[tuple[float, MisuseTurnEvent]] = []
+        self._max_event_ts: float | None = None
+        self._watermark_ts: float = 0.0
+        self._synthetic_clock: float = 0.0
+        self._seen_session_sigs: dict[str, tuple[str, ...]] = {}
+        self._seen_ring_sigs: dict[str, tuple[str, ...]] = {}
+        self._latencies_ms: list[float] = []
+
+        self._total_ingested: int = 0
+        self._total_accepted: int = 0
+        self._total_evicted: int = 0
+        self._total_dropped_late: int = 0
+        self._emitted_sessions: dict[str, SessionEscalationAlert] = {}
+        self._emitted_rings: dict[str, ShardingRingAlert] = {}
+
+    def _window_bounds(self) -> tuple[float, float]:
+        if self._max_event_ts is None:
+            return 0.0, 0.0
+        if self.window_mode == "tumbling":
+            bucket_idx = int(self._watermark_ts // self.window_seconds)
+            start = bucket_idx * self.window_seconds
+            return start, start + self.window_seconds
+        end = self._max_event_ts
+        start = max(0.0, self._watermark_ts - self.window_seconds)
+        return start, end
+
+    def ingest_event(self, event: MisuseTurnEvent) -> StreamingWindowAlert:
+        """Ingest one telemetry turn, apply watermark/window eviction, and emit real-time alert deltas."""
+        t0 = time.perf_counter()
+        self._total_ingested += 1
+
+        parsed_ts = _parse_ts(event.timestamp_utc)
+        if parsed_ts is None:
+            self._synthetic_clock += 1.0
+            ev_ts = self._synthetic_clock
+        else:
+            ev_ts = parsed_ts
+
+        # Check late-arrival watermark gate BEFORE advancing watermark
+        if self._max_event_ts is not None:
+            if self.window_mode == "sliding":
+                cutoff = self._watermark_ts - self.window_seconds
+                if ev_ts < cutoff:
+                    self._total_dropped_late += 1
+                    lat_ms = (time.perf_counter() - t0) * 1000.0
+                    self._latencies_ms.append(lat_ms)
+                    ws, we = self._window_bounds()
+                    return StreamingWindowAlert(
+                        turn_id=event.turn_id,
+                        window_mode=self.window_mode,
+                        accepted=False,
+                        dropped_reason=f"late_event_behind_sliding_watermark (ev_ts={ev_ts:.1f} < cutoff={cutoff:.1f})",
+                        stage=KillChainStage.BENIGN.value,
+                        watermark_ts=self._watermark_ts,
+                        window_start_ts=ws,
+                        window_end_ts=we,
+                        active_window_size=len(self._buffer),
+                        evicted_events=0,
+                        ingest_latency_ms=lat_ms,
+                    )
+            else:
+                active_bucket = int(self._watermark_ts // self.window_seconds)
+                ev_bucket = int(ev_ts // self.window_seconds)
+                if ev_bucket < active_bucket:
+                    self._total_dropped_late += 1
+                    lat_ms = (time.perf_counter() - t0) * 1000.0
+                    self._latencies_ms.append(lat_ms)
+                    ws, we = self._window_bounds()
+                    return StreamingWindowAlert(
+                        turn_id=event.turn_id,
+                        window_mode=self.window_mode,
+                        accepted=False,
+                        dropped_reason=f"late_event_closed_tumbling_bucket (bucket {ev_bucket} < active {active_bucket})",
+                        stage=KillChainStage.BENIGN.value,
+                        watermark_ts=self._watermark_ts,
+                        window_start_ts=ws,
+                        window_end_ts=we,
+                        active_window_size=len(self._buffer),
+                        evicted_events=0,
+                        ingest_latency_ms=lat_ms,
+                    )
+
+        # Advance watermark
+        if self._max_event_ts is None or ev_ts > self._max_event_ts:
+            self._max_event_ts = ev_ts
+        self._watermark_ts = max(self._watermark_ts, self._max_event_ts - self.watermark_lag_seconds)
+
+        # Append & evict out-of-window / over-capacity events
+        self._buffer.append((ev_ts, event))
+        self._total_accepted += 1
+        before_len = len(self._buffer)
+        if self.window_mode == "sliding":
+            cutoff = self._watermark_ts - self.window_seconds
+            self._buffer = [(ts, ev) for ts, ev in self._buffer if ts >= cutoff]
+        else:
+            active_bucket = int(self._watermark_ts // self.window_seconds)
+            self._buffer = [
+                (ts, ev) for ts, ev in self._buffer if int(ts // self.window_seconds) >= active_bucket
+            ]
+        if len(self._buffer) > self.max_events_in_window:
+            # Keep newest events up to bounded memory ceiling
+            self._buffer.sort(key=lambda pair: pair[0])
+            self._buffer = self._buffer[-self.max_events_in_window :]
+        evicted = max(0, before_len - len(self._buffer))
+        self._total_evicted += evicted
+
+        # O(1) benign fast-path: classify incoming turn first
+        turn_assess = self.engine.stage_classifier.classify_turn(event)
+        new_sessions: list[SessionEscalationAlert] = []
+        new_rings: list[ShardingRingAlert] = []
+
+        if turn_assess.stage != KillChainStage.BENIGN:
+            window_events = [ev for _, ev in self._buffer]
+            snap = self.engine.analyze(window_events, dataset_id=f"stream_{self.window_mode}")
+            for sa in snap.session_alerts:
+                sig = tuple(sa.stages_reached)
+                prev_sig = self._seen_session_sigs.get(sa.session_id)
+                if prev_sig != sig:
+                    self._seen_session_sigs[sa.session_id] = sig
+                    self._emitted_sessions[sa.session_id] = sa
+                    new_sessions.append(sa)
+            for ring in snap.sharding_rings:
+                ring_key = "|".join(sorted(ring.member_accounts))
+                sig = tuple(ring.reconstructed_stages)
+                prev_sig = self._seen_ring_sigs.get(ring_key)
+                if prev_sig != sig:
+                    self._seen_ring_sigs[ring_key] = sig
+                    self._emitted_rings[ring_key] = ring
+                    new_rings.append(ring)
+
+        lat_ms = (time.perf_counter() - t0) * 1000.0
+        self._latencies_ms.append(lat_ms)
+        ws, we = self._window_bounds()
+        return StreamingWindowAlert(
+            turn_id=event.turn_id,
+            window_mode=self.window_mode,
+            accepted=True,
+            dropped_reason=None,
+            stage=turn_assess.stage.value,
+            watermark_ts=self._watermark_ts,
+            window_start_ts=ws,
+            window_end_ts=we,
+            active_window_size=len(self._buffer),
+            evicted_events=evicted,
+            ingest_latency_ms=lat_ms,
+            new_session_alerts=new_sessions,
+            new_sharding_rings=new_rings,
+        )
+
+    def metrics(self) -> StreamingDetectorMetrics:
+        sorted_lat = sorted(self._latencies_ms)
+        if sorted_lat:
+            p50 = sorted_lat[len(sorted_lat) // 2]
+            p95_idx = min(len(sorted_lat) - 1, int(math.ceil(0.95 * len(sorted_lat))) - 1)
+            p95 = sorted_lat[max(0, p95_idx)]
+        else:
+            p50 = 0.0
+            p95 = 0.0
+        return StreamingDetectorMetrics(
+            window_mode=self.window_mode,
+            window_seconds=self.window_seconds,
+            watermark_lag_seconds=self.watermark_lag_seconds,
+            max_events_in_window=self.max_events_in_window,
+            total_ingested=self._total_ingested,
+            total_accepted=self._total_accepted,
+            total_evicted=self._total_evicted,
+            total_dropped_late=self._total_dropped_late,
+            active_window_events=len(self._buffer),
+            emitted_session_alerts=len(self._emitted_sessions),
+            emitted_sharding_rings=len(self._emitted_rings),
+            p50_latency_ms=p50,
+            p95_latency_ms=p95,
+            max_watermark_ts=self._watermark_ts,
+        )
+
+    def ingest_batch(
+        self,
+        events: list[MisuseTurnEvent],
+        dataset_id: str = "streaming_misuse",
+    ) -> tuple[MisuseTrajectoryReport, StreamingDetectorMetrics]:
+        """Stream a batch of events incrementally through the bounded window and return aggregate report + metrics."""
+        accounts: set[str] = set()
+        sessions: set[str] = set()
+        for ev in events:
+            accounts.add(ev.account_id)
+            sessions.add(ev.session_id)
+            self.ingest_event(ev)
+
+        sess_alerts = sorted(self._emitted_sessions.values(), key=lambda x: -x.trajectory_risk_score)
+        ring_alerts = sorted(self._emitted_rings.values(), key=lambda x: -x.trajectory_risk_score)
+        all_scores = [a.trajectory_risk_score for a in sess_alerts] + [r.trajectory_risk_score for r in ring_alerts]
+        tiers = [a.fsf_risk_tier for a in sess_alerts] + [r.fsf_risk_tier for r in ring_alerts]
+        if "CRITICAL_FSF_ALERT" in tiers:
+            highest_tier = "CRITICAL_FSF_ALERT"
+        elif "ELEVATED_MISUSE" in tiers:
+            highest_tier = "ELEVATED_MISUSE"
+        else:
+            highest_tier = "BENIGN_ACTIVITY"
+
+        report = MisuseTrajectoryReport(
+            dataset_id=dataset_id,
+            total_turns=self._total_ingested,
+            total_accounts=len(accounts),
+            total_sessions=len(sessions),
+            highest_fsf_tier=highest_tier,
+            max_risk_score=max(all_scores) if all_scores else 0.0,
+            session_alerts=sess_alerts,
+            sharding_rings=ring_alerts,
+        )
+        return report, self.metrics()
