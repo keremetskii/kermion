@@ -1,7 +1,7 @@
 {
   "project": "Kermion (ARTEX for CTI)",
-  "version": "0.5.0",
-  "updated_at": "2026-12-23",
+  "version": "0.5.5",
+  "updated_at": "2026-12-24",
   "epics": [
     {
       "id": "E01",
@@ -650,7 +650,7 @@
       "epic": "E10",
       "title": "Bidirectional Ecosystem Sync (OpenCTI CE, MISP w/ Warninglist safety, DFIR-IRIS/TheHive, Detection-as-Code GitHub PRs)",
       "phase": "v0.5",
-      "status": "planned",
+      "status": "done",
       "priority": "P2",
       "data_mode": "BYOK",
       "module": "src/kermion/integrations/"
@@ -900,7 +900,7 @@
       "epic": "E02",
       "title": "Deterministic IOC Decay, Aging & Sighting Engine (type-specific half-lives, valid_until TTL, positive sighting refresh, FP instant revocation & decay-filtered SIEM watchlist export)",
       "phase": "v0.5.5",
-      "status": "next_up",
+      "status": "done",
       "priority": "P0",
       "data_mode": "Local",
       "module": "src/kermion/decay.py"
@@ -928,8 +928,8 @@
     {
       "id": "CF-098",
       "epic": "E07",
-      "title": "Evergreen Class-Level CTI Investigation Playbooks (Infostealers, RAT/C2, AiTM Identity Phishing, Edge-Appliance N-Day/APT — decision trees, pivot hierarchies, traps, falsification checklists & ACH starters)",
-      "phase": "v0.5",
+      "title": "Evergreen Class-Level CTI Investigation Playbooks (8 classes: Infostealers, RAT/C2, AiTM Phishing, Edge-Appliance N-Day/APT, Ransomware/IAB, Supply-Chain/CI-CD, Cloud/SaaS Identity, Frontier AI Misuse)",
+      "phase": "v0.5.5",
       "status": "done",
       "priority": "P0",
       "data_mode": "Local",
@@ -950,7 +950,7 @@
       "epic": "E10",
       "title": "Bidirectional OpenCTI (STIX 2.1 / GraphQL) & MISP (Event/Attribute + Warninglist) Bridge with decay scores and SHA-256 receipts",
       "phase": "v0.5.5",
-      "status": "planned",
+      "status": "done",
       "priority": "P1",
       "data_mode": "Internal/BYOK",
       "module": "src/kermion/integrations/opencti_misp.py"
@@ -960,17 +960,17 @@
       "epic": "E09",
       "title": "1-Call Detection-as-Code & Hunting PR Packager in Sidecar MCP (validated Sigma v2 + YARA-X goodware FP gate + KQL/SPL + PEAK Hunt Cards)",
       "phase": "v0.5.5",
-      "status": "planned",
+      "status": "done",
       "priority": "P1",
       "data_mode": "Local",
-      "module": "src/kermion/detections/ + src/kermion/mcp_server.py"
+      "module": "src/kermion/detections/pr_packager.py + src/kermion/mcp_server.py"
     },
     {
       "id": "CF-087",
       "epic": "E06",
       "title": "Vendor-Grade UNC Intrusion-Set Cluster Lifecycle (create/score weighted Diamond overlap/audited merge & split/graduate UNC -> APT/FIN with anti-commodity-conflation guard)",
       "phase": "v0.6",
-      "status": "planned",
+      "status": "next_up",
       "priority": "P0",
       "data_mode": "Local",
       "module": "src/kermion/clusters.py"

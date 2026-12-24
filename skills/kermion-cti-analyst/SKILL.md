@@ -1,6 +1,6 @@
 ---
 name: kermion-cti-analyst
-description: Bring-Your-Own-MCP Sidecar cognitive investigation engine, involuntary Bell-LaPadula proxy/hooks, out-of-core DuckDB universal telemetry triage (6 canonical adapters), evergreen class tradecraft playbooks + living MACO registry, non-monotonic belief revision, passive CTI triage, AI abuse SQL hunting, multi-turn misuse trajectory detection, and MCP/agent trace forensics powered by Kermion MCP (37 tools, 11-tool lean sidecar + BM25 discovery, Zero-LLM-Key mode).
+description: Bring-Your-Own-MCP Sidecar cognitive investigation engine, involuntary Bell-LaPadula proxy/hooks, out-of-core DuckDB universal telemetry triage (6 canonical adapters), 8 evergreen class tradecraft playbooks + living 20-profile MACO registry, deterministic IOC decay & sightings, bidirectional OpenCTI/MISP bridge, 1-call Detection-as-Code PR packager, non-monotonic belief revision, passive CTI triage, AI abuse SQL hunting, multi-turn misuse trajectory detection, and MCP/agent trace forensics powered by Kermion MCP (42 tools, 11-tool lean sidecar + BM25 discovery, Zero-LLM-Key mode).
 ---
 
 # Kermion CTI Analyst Workflow Skill
@@ -35,4 +35,9 @@ Use this skill whenever the user runs a CTI investigation alongside commercial/i
 ### 5. Universal Telemetry Dump Triage & Class Tradecraft Playbooks
 1. For large raw dumps (`JSONL`/`CSV`/`TSV`/`Parquet`/`SQLite`/`.gz`), call `inspect_telemetry_dump` and run bounded read-only SQL via `query_telemetry_dump` before pulling findings into LLM context.
 2. For Sysmon/EVTX/OCSF, Zeek/Suricata EVE, CloudTrail/Entra ID, CCCS MACO/CAPE/Triage configs, `.eml` phishing messages, or STIX/MISP exports, call `ingest_telemetry_file(path=..., investigation_id=..., tlp=...)` to auto-detect, normalize, quarantine, protect victim assets under Bell-LaPadula, and mint immutable SHA-256 receipts.
-3. Call `get_investigation_playbook(playbook_id=...)` (e.g., `infostealer_ecosystem`, `rat_and_c2_frameworks`, `aitm_identity_phishing`, `edge_appliance_nday_apt`) or `lookup_malware_family(family=...)` to load structured pivot hierarchies, traps, ACH starters, and freshness-checked 2024–2026 MACO tradecraft.
+3. Call `get_investigation_playbook(class_id=...)` (all 8 classes: `infostealer_ecosystem`, `rat_and_c2_frameworks`, `aitm_identity_phishing`, `edge_appliance_nday_apt`, `ransomware_and_iab_extortion`, `software_supply_chain_and_cicd`, `cloud_saas_identity_intrusion`, `frontier_ai_and_agent_misuse`) or `lookup_malware_family(query=...)` to load structured pivot hierarchies, traps, ACH starters, and freshness-checked 2024–2026 MACO tradecraft.
+
+### 6. IOC Decay Watchlists, OpenCTI/MISP Bridge & 1-Call Detection-as-Code PRs
+1. Call `record_ioc_sighting` (`positive`, `false_positive`, `expiration`, `reconfirm`) to refresh TTLs or immediately revoke false positives without losing immutable audit history, and `evaluate_ioc_decay` to compile decay-gated SIEM watchlists.
+2. Call `sync_tip_pull` and `sync_tip_push` to import/export OpenCTI STIX 2.1 bundles and MISP Events under Bell-LaPadula, Pivot Hygiene, MISP Warninglist, and IOC Decay gates.
+3. Call `export_detection_pr_bundle` to generate a ready-to-merge Detection-as-Code PR pack (validated Sigma v2 + SPL/KQL/ES|QL + pos/neg unit tests + YARA-X goodware FP gate + 3D DeTT&CT gaps + PEAK Hunt Cards + Atomic Red Team YAML).

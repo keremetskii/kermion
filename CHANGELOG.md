@@ -2,6 +2,25 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.5.5] - 2026-12-24
+
+**Operational IOC Decay, Bidirectional OpenCTI/MISP Bridge, 1-Call Detection-as-Code PR Packager & Complete 8-Class Tradecraft Suite (`Goal 2B`).** Solves IOC staleness, ghost SIEM alerts, OpenCTI/MISP sync friction, and detection handoff overhead while completing all 8 evergreen class-level CTI playbooks.
+
+### Added
+- **Deterministic IOC Decay, Aging & Sighting Engine (`src/kermion/decay.py`, `storage.py`, `storage_pg.py`, `sql/schema_postgres.sql`, `CF-084`):**
+  - Append-only `entity_sightings` table with 100% SQLite & PostgreSQL 16 method/signature parity (`get_entity_by_value`, `record_entity_sighting`, `get_entity_sightings`, `get_investigation_sightings`) and SHA-256 hash-chained `entity_sighting_recorded` audit events.
+  - Type-specific exponential half-life curves: Ephemeral VPS/Cloud IP (`7d` half-life / `14d` TTL), standard IP (`14d` / `30d`), URL (`7d` / `14d`), Domain (`30d` / `60d`), Cert/JA4/Favicon (`45d` / `90d`), Exfil/Contact (`60d` / `120d`), SHA-256 (`365d` / `730d`), and non-decaying persistent behavioral knowledge (`ATTACK_PATTERN`, `INTRUSION_SET`, `CAMPAIGN`, `MALWARE`).
+  - Positive sightings refresh decay anchors and `valid_until` TTLs; analyst `false_positive` sightings trigger instant revocation (`score=0.0`, `status="revoked_fp"`) immune to silent resurrection by automated OSINT feeds (requiring explicit `reconfirm`); `compile_watchlist()` emits decay- and hygiene-gated SIEM blocklists (JSON + CSV) without deleting historical lineage.
+- **Bidirectional OpenCTI & MISP Bridge (`src/kermion/integrations/opencti_misp.py`, `CF-085`):**
+  - **Pull (Read-Only Enrich):** `pull_opencti_stix_bundle()`, `pull_opencti_graphql()`, and `pull_misp_event()` ingest STIX 2.1 Indicators/SCOs/SDOs/Relationships/Sightings (including `revoked: true`) and MISP Event Attributes/Objects/Galaxy tags/Sightings via `SidecarInvestigationKernel.record_evidence()` with immutable SHA-256 receipts, ML quarantine, and sighting hydration.
+  - **Push (Bell-LaPadula, Hygiene, Warninglist & Decay Gated):** `push_opencti_stix_bundle()` and `push_misp_event()` enforce Bell-LaPadula non-downgrade TLP checks, SSRF/`TLP:RED` endpoint guards, Pivot Hygiene + MISP Warninglist JSON filtering, and `IOCDecayEngine` thresholds (`valid_until`, `x_opencti_score`, `x_opencti_detection`, MISP `to_ids`, `decay_score`, and embedded Sightings).
+- **1-Call Detection-as-Code & Hunting PR Packager (`src/kermion/detections/pr_packager.py`, `detections/validator.py`, `CF-086`):**
+  - `DetectionPRPackager.build_pr_bundle()` compiles decay-gated Sigma v2 rules (DNS, Network IP, and behavioral STP Level 3–4 TTP rules), transpiles to Splunk SPL / Sentinel KQL / Elastic ES|QL, runs auto-synthesized positive & negative unit tests (`and`-condition semantics hardened in `evaluate_sigma_unit_tests`), validates YARA-X against built-in and custom Goodware FP corpuses, maps 3D DeTT&CT coverage gaps, compiles PEAK/TaHiTI Hunt Cards + Atomic Red Team YAML, and writes a Git-ready PR pack (`PR_DESCRIPTION.md` + SHA-256 `manifest.json`).
+- **Remaining 4 Evergreen Class Playbooks & Expanded Registry (`src/kermion/tradecraft.py`, `src/kermion/tradecraft_data/malware_registry.json`, `CF-098`):**
+  - Completed all 8 evergreen class playbooks by adding `ransomware_and_iab_extortion`, `software_supply_chain_and_cicd`, `cloud_saas_identity_intrusion`, and `frontier_ai_and_agent_misuse`, plus 7 new 2024–2026 registry profiles (`Akira`, `RansomHub`, `Qilin`, `BRICKSTORM` edge backdoor, CI/CD OIDC supply-chain kit, Cloud/SaaS identity extortion tradecraft, and Frontier AI Sybil/MCP abuse — now `20` profiles covering all `8/8` threat classes with 180-day freshness gates).
+- **MCP v2 Tools (`42` Total, Still `11` Lean in `--toolset sidecar`) & CLI (`mcp_server.py`, `cli.py`, `tests/test_decay_tip_bridge_and_detection_pr.py`):**
+  - Added `record_ioc_sighting`, `evaluate_ioc_decay`, `sync_tip_pull`, `sync_tip_push`, and `export_detection_pr_bundle` (discoverable via BM25 `discover_kermion_tools` with zero Turn-0 sidecar schema growth) plus `kermion record-sighting`, `kermion decay-watchlist`, `kermion tip-pull`, `kermion tip-push`, and `kermion export-detection-pr`.
+
 ## [0.5.0] - 2026-12-23
 
 **Universal Telemetry Ingestion Engine & Class-Level Tradecraft Playbooks Release (`Goal 2A`).** Gives Kermion the ability to ingest and triage arbitrarily large raw security dumps out-of-core without overflowing LLM context windows, paired with evergreen threat-class investigative methodology and a freshness-tracked 2024–2026 MACO malware family registry.

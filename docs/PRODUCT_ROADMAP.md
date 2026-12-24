@@ -1,6 +1,6 @@
 # Kermion Product Research & Strategic Roadmap (`v0.4.0 → v1.0.0`)
 
-**Updated:** 2026-12-23 · **Baseline Release:** `v0.4.0` (`32` MCP tools · `11`-tool Sidecar, `123/123` tests, 6 eval tracks `A–F`, Involuntary MCP Proxy & Hooks)  
+**Updated:** 2026-12-24 · **Baseline Release:** `v0.5.5` (`42` MCP tools · `11`-tool Sidecar, `132/132` tests, 6 eval tracks `A–F`, Involuntary MCP Proxy & Hooks, Universal Telemetry, IOC Decay, OpenCTI/MISP Bridge & Detection PR Packager)  
 **Product Thesis:** Enterprise and vendor CTI analysts already own Frontier LLM subscriptions (**Claude Code Enterprise**, **Gemini CLI**, **Cursor**) and internal/commercial MCP servers (**GTIG/VirusTotal Enterprise**, **Splunk/BigQuery/Sentinel SIEM**, **CrowdStrike/Defender EDR**, **OpenCTI**, **MISP**). Kermion is **not** another noisy SIEM or fragile free-OSINT scraper—it is the **semi-autonomous cognitive investigation kernel & mandatory security sidecar** layered *on top* of the analyst's existing LLM + MCP stack.
 
 ---
@@ -43,7 +43,7 @@ Each goal maps directly to one or more practitioner pain points above and keeps 
 
 ---
 
-### Goal 2A (`v0.5.0` · Sprint 17 — ACTIVE): Universal Telemetry Ingestion Engine & Class-Level Tradecraft Playbooks
+### Goal 2A (`v0.5.0` · Sprint 17 — COMPLETED): Universal Telemetry Ingestion Engine & Class-Level Tradecraft Playbooks
 *Core Principle: Threat intelligence is only as strong as the telemetry it can ingest. Instead of 30 brittle bespoke parsers or 80 fast-rotting per-family blog essays, Kermion pairs an out-of-core DuckDB SQL triage engine + 6 canonical industry-standard adapters with evergreen Class-Level Investigation Playbooks and a freshness-tracked MACO Malware Family Registry.*
 
 1. **`CF-096` — Out-of-Core DuckDB Universal Telemetry Triage (`inspect_telemetry_dump` + read-only `query_telemetry_dump`):**
@@ -65,7 +65,7 @@ Each goal maps directly to one or more practitioner pain points above and keeps 
 
 ---
 
-### Goal 2B (`v0.5.5` · Sprint 18): Operational IOC Decay, Live TIP Bridge & Detection-as-Code Handoff
+### Goal 2B (`v0.5.5` · Sprint 18 — COMPLETED): Operational IOC Decay, Live TIP Bridge, Detection-as-Code Handoff & All 8 Evergreen Class Playbooks
 *Solves **P4 (IOC Staleness, Ghost SIEM Alerts & OpenCTI/MISP Fragmentation)**.*
 
 1. **`CF-084` — Deterministic IOC Decay, Aging & Sighting Engine (`src/kermion/decay.py`):**
@@ -77,7 +77,7 @@ Each goal maps directly to one or more practitioner pain points above and keeps 
 3. **`CF-086` — Detection-as-Code & Hunting Handoff Compiler (MCP + CLI):**
    - Expose Kermion's existing Sigma v2 validator (`pySigma`), YARA-X goodware FP gate, 3D DeTT&CT Coverage Gap mapper, and PEAK/TaHiTI Hunt Card generator as 1-call Sidecar MCP deliverables (`export_detection_pr_bundle`) producing ready-to-merge PR packs (`Sigma + KQL/SPL + positive/negative test fixtures + Hunt Card`).
 
-**Exit Criteria (`v0.5.0`):** Offline contract + round-trip tests verify decay curves (`IP` expires, `TTP` persists, FP sighting revokes immediately), OpenCTI/MISP bidirectional lossless round-trips, and zero-FP Sigma/YARA export packages.
+**Exit Criteria (`v0.5.5`):** Offline contract + round-trip tests verify decay curves (`IP` expires, `TTP` persists, FP sighting revokes immediately), OpenCTI/MISP bidirectional lossless round-trips, zero-FP Sigma/YARA Detection PR packages, and all 8 evergreen threat-class playbooks.
 
 ---
 
