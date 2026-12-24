@@ -1,6 +1,6 @@
 # Kermion Product Research & Strategic Roadmap (`v0.4.0 → v1.0.0`)
 
-**Updated:** 2026-12-24 · **Baseline Release:** `v0.5.5` (`42` MCP tools · `11`-tool Sidecar, `132/132` tests, 6 eval tracks `A–F`, Involuntary MCP Proxy & Hooks, Universal Telemetry, IOC Decay, OpenCTI/MISP Bridge & Detection PR Packager)  
+**Updated:** 2026-12-24 · **Baseline Release:** `v0.6.0` (`45` MCP tools · `11`-tool Sidecar, `135/135` tests, 7 eval tracks `A–G`, UNC Cluster Lifecycle & Track G 100% Precision)  
 **Product Thesis:** Enterprise and vendor CTI analysts already own Frontier LLM subscriptions (**Claude Code Enterprise**, **Gemini CLI**, **Cursor**) and internal/commercial MCP servers (**GTIG/VirusTotal Enterprise**, **Splunk/BigQuery/Sentinel SIEM**, **CrowdStrike/Defender EDR**, **OpenCTI**, **MISP**). Kermion is **not** another noisy SIEM or fragile free-OSINT scraper—it is the **semi-autonomous cognitive investigation kernel & mandatory security sidecar** layered *on top* of the analyst's existing LLM + MCP stack.
 
 ---
@@ -81,7 +81,7 @@ Each goal maps directly to one or more practitioner pain points above and keeps 
 
 ---
 
-### Goal 3 (`v0.6.0` · Sprints 20–21): Vendor-Grade `UNC` Intrusion-Set Lifecycle & Living Dossiers
+### Goal 3 (`v0.6.0` · Sprints 19 — COMPLETED): Vendor-Grade `UNC` Intrusion-Set Lifecycle & Living Dossiers
 *Solves **P5 (Vendor Attribution Churn, Diamond Scaling & Vendor Babel)**.*
 
 1. **`CF-087` — First-Class `UNC` Cluster Lifecycle (`src/kermion/clusters.py` + MCP tools):**

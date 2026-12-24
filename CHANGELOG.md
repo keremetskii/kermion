@@ -2,6 +2,23 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.6.0] - 2026-12-24
+
+**Vendor-Grade `UNC` Intrusion-Set Lifecycle, Vendor-Babel Alias Graph, Living Actor Semantic Diffing & Track G Benchmark (`Goal 3`).** Brings frontline vendor threat-tracking discipline (multi-case `UNC` clustering with anti-commodity-conflation gates and audited merges/splits/graduations) into Kermion's Dual-Graph.
+
+### Added
+- **First-Class `UNC` Cluster Lifecycle & Weighted Diamond Scoring (`src/kermion/clusters.py`, `storage.py`, `storage_pg.py`, `sql/schema_postgres.sql`, `CF-087`):**
+  - Added `unc_clusters`, `unc_cluster_cases`, and `unc_cluster_transitions` tables with 100% SQLite & PostgreSQL 16 method/signature parity and SHA-256 hash-chained `audit_ledger` entries for every `create`, `attach_case`, `merge`, `split`, and `graduate` transition.
+  - `UNCClusterManager.score_overlap()` computes Weighted Diamond Overlap across Infrastructure (high weight on rare certs/JA4/favicons/dedicated IPs/domains, zero weight on Cloudflare/CDNs/commercial VPS ASNs/SOHO ORB relays), Capability (heavily discounting commodity Cobalt Strike/LummaC2/AsyncRAT/Remcos/Sliver/RansomHub and zeroing leaked watermarks), Victimology, and TTP rarity—enforcing a hard Anti-Premature-Conflation Gate requiring `>= 1` non-commodity high-signal anchor.
+- **Living Actor Profile Semantic Diffing (`UNCClusterManager.diff_cluster_evolution`, `CF-089`):**
+  - "Git Diff for Threat Actors": computes added and retired dedicated IPs, domains, ASNs, certificates, JA4/JARM, custom malware, hashes, ATT&CK TTPs, CVEs, and target sectors across snapshots with per-artifact case/receipt SHA-256 provenance.
+- **Expanded Vendor-Babel Canonical Alias Graph (`src/kermion/aliases.py`, `CF-088`):**
+  - Expanded cross-vendor translation matrix (`22` canonical intrusion sets & malware profiles across GTIG/Mandiant, Microsoft, CrowdStrike, Unit 42, ESET, MITRE ATT&CK, and Malpedia) with `translate_vendor_babel()` preserving explicit `vendor_scope_notes` and non-transitive `scope_warnings`.
+- **Track G Vendor UNC Clustering Benchmark (`src/kermion/evals/unc_clustering_benchmark.py`, CLI `kermion eval --track unc_clustering`, `.github/workflows/ci.yml`):**
+  - 12-pair multi-case benchmark (6 valid merges + 6 adversarial commodity/CDN/VPS/ORB conflation traps) proving **`100.0%` precision**, **`100.0%` recall**, and **`0.0%` false-merge rate** in `~600 ms`, enforced in CI.
+- **MCP v2 Tools (`45` Total, `11` Lean in `--toolset sidecar`) & CLI (`mcp_server.py`, `cli.py`, `tests/test_unc_clusters_vendor_babel_and_diff.py`):**
+  - Added `manage_unc_cluster`, `diff_cluster_profile`, and `translate_vendor_alias` plus `kermion unc-cluster` (`create`, `overlap`, `diff`) and `kermion vendor-alias`.
+
 ## [0.5.5] - 2026-12-24
 
 **Operational IOC Decay, Bidirectional OpenCTI/MISP Bridge, 1-Call Detection-as-Code PR Packager & Complete 8-Class Tradecraft Suite (`Goal 2B`).** Solves IOC staleness, ghost SIEM alerts, OpenCTI/MISP sync friction, and detection handoff overhead while completing all 8 evergreen class-level CTI playbooks.
