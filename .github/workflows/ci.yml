@@ -40,6 +40,8 @@ jobs:
           cat evals/ci_sidecar_ablation.md
           python -m kermion.cli eval --track misuse_evasion --format markdown --out evals/ci_misuse_evasion.md
           cat evals/ci_misuse_evasion.md
+          python -m kermion.cli eval --track unc_clustering --format markdown --out evals/ci_unc_clustering.md
+          cat evals/ci_unc_clustering.md
           python -m kermion.cli cluster-campaigns --benchmark
 
   go-egress-proxy:

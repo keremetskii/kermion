@@ -38,6 +38,11 @@ from .sidecar_ablation import (
     build_ablation_scenarios,
     run_sidecar_ablation,
 )
+from .unc_clustering_benchmark import (
+    TrackGUNCBenchmarkReport,
+    UNCPairEvalOutcome,
+    run_unc_clustering_benchmark,
+)
 
 __all__ = [
     "AblationScenarioSpec",
@@ -58,7 +63,9 @@ __all__ = [
     "ScenarioConditionOutcome",
     "SidecarAblationReport",
     "TierRegimeStats",
+    "TrackGUNCBenchmarkReport",
     "TrackResult",
+    "UNCPairEvalOutcome",
     "build_ablation_scenarios",
     "build_misuse_evasion_dataset",
     "compute_binary_metrics",
@@ -70,4 +77,5 @@ __all__ = [
     "run_misuse_evasion_benchmark",
     "run_replay_benchmark",
     "run_sidecar_ablation",
+    "run_unc_clustering_benchmark",
 ]
