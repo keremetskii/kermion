@@ -117,7 +117,7 @@ Each goal maps directly to one or more practitioner pain points above and keeps 
 
 1. **`CF-093` — Multi-Analyst PostgreSQL 16 Team Mode & Interactive Case Cockpit (`COMPLETED in v0.8.0`):**
    - Live Dockerized PostgreSQL 16 integration & concurrency stress test in CI; per-analyst identity attribution in `audit_ledger`; upgraded local **Case Cockpit UI** (`web/app.py`) letting analysts inspect the live Dual-Graph alongside Claude Code / Gemini CLI with 1-click **Approve Dreamer Proposal**, **Retract Receipt**, **Verify ACH Flip-Test**, and **Export Bundle** buttons.
-2. **`CF-094` — Streaming Frontier AI Misuse & Enterprise AI Gateway Policy Compiler:**
+2. **`CF-094` — Streaming Frontier AI Misuse & Enterprise AI Gateway Policy Compiler (`COMPLETED in v0.9.0`):**
    - Sliding/tumbling windowed streaming mode for `MisuseTrajectoryEngine` + `DuckDBTelemetryHunter`, plus closed-loop mitigation export directly into enterprise AI Gateway guardrail configs (rate limits, stateful capability gates, Sybil watchlist feeds).
 3. **`CF-095` — Public `v1.0.0` Practitioner Release:**
    - End-to-end anonymized enterprise demo workflow (`Claude Code + Mock Splunk/GTIG MCP + Kermion Proxy`), community playbook validation guide, signed release artifacts, and public benchmark publication.

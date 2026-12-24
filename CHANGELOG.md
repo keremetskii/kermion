@@ -2,6 +2,19 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.9.0] - 2026-12-24
+
+**Streaming Windowed Frontier AI Misuse Detector & Enterprise AI Gateway Policy Compiler (`Goal 5B / CF-094`).** Transitions Frontier AI cyber misuse & Sybil sharding defense from offline batch forensics to bounded-memory real-time gateway detection and closed-loop guardrail compilation with automated `0.0%` blue-team FPR regression gating.
+
+### Added
+- **Bounded-Memory Streaming Misuse Detector (`src/kermion/packs/misuse_trajectory.py`, `CF-094`):**
+  - Added `StreamingMisuseDetector`, `StreamingWindowAlert`, and `StreamingDetectorMetrics` supporting both **sliding** and **tumbling** time windows (`window_seconds`, `max_events_in_window`), out-of-order **watermarking** (`watermark_lag_seconds`) with clean stale-event dropping, O(1) benign turn fast-path skipping, deduplicated real-time delta alerts, and per-event p50/p95 latency tracking.
+- **Enterprise AI Gateway Policy Compiler (`src/kermion/ml/mitigation_compiler.py`, `CF-094`):**
+  - Added `AIGatewayPolicyCompiler` (`compile_from_report`, `write_bundle`) emitting SHA-256-hashed `ai_gateway_policy.json`, zero-dependency `ai_gateway_policy.yaml`, and Markdown deployment briefs containing account enforcement actions (`suspend_api_key` / `suspend_linked_sybil_ring` / RPM throttle), stateful multi-turn capability gates with blue-team contrast exemption, and hygiene-filtered Sybil watchlists (strictly forbidding generic SDK fingerprints, RFC1918 subnets, and public CVE strings).
+  - Enforces an automated **Track F Blue-Team Hard-Negative Regression Gate** over all 12 `HN_hard_negatives` cases—failing closed if any compiled rule falsely blocks defenders (`0/12`, `0.0%` FPR required to pass).
+- **MCP v2 Tools (`49` Total, `11` Lean in `--toolset sidecar`) & CLI (`mcp_server.py`, `cli.py`, `tests/test_streaming_misuse_and_gateway_policy.py`):**
+  - Added `compile_ai_gateway_policy` MCP tool (included in `--toolset frontier-ai`) and streaming window parameters on `analyze_misuse_trajectory`, plus CLI `kermion scan-misuse-trajectory --streaming` and `kermion compile-gateway-policy`.
+
 ## [0.8.0] - 2026-12-24
 
 **Multi-Analyst Team Mode & Interactive Case Cockpit UI (`Goal 5A / CF-093`).** Enables concurrent multi-analyst case collaboration with linearizable SHA-256 hash-chained audit attribution and an air-gapped 1-click Case Cockpit alongside Claude Code / Gemini CLI.
