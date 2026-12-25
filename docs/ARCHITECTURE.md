@@ -68,16 +68,21 @@ flowchart LR
 | `src/kermion/hygiene.py` | Deterministic Pivot Hygiene Engine (CDN, sinkhole, parking, commercial VPS `/24`, bulk CA, MISP warninglists) |
 | `src/kermion/llm.py` | Model-agnostic router (Ollama, Gemini, Anthropic, OpenAI/OpenRouter/DeepSeek), FinOps budgets, cache-prefix split, size-only context telemetry |
 | `src/kermion/egress.py` | `NoiseProfile` (`quiet\|balanced\|aggressive`), TLP-safe SQLite disk TTL cache, `AsyncConnectorDispatcher` |
-| `src/kermion/mcp_server.py` | Built-in JSON-RPC 2.0 stdio MCP Server v2 (`29` deterministic CTI tools, `--sidecar-only` BYO-MCP mode) |
-| `src/kermion/sidecar.py` | Zero-network Bring-Your-Own-MCP Sidecar kernel (`open_investigation`, `record_evidence`, `check_egress_guard`, `retract_evidence`, `get_factsheet`) |
+| `src/kermion/mcp_server.py` | Built-in JSON-RPC 2.0 stdio MCP Server v2 (`49` deterministic CTI tools, `11`-tool lean `--toolset sidecar` + BM25 `discover_kermion_tools`) |
+| `src/kermion/mcp_proxy.py` & `hooks.py` | Involuntary Bell-LaPadula stdio MCP interception proxy (`kermion mcp-proxy`), Claude/Gemini `PreToolUse`/`PostToolUse` hooks & `-99%` JSON compaction (`CF-081`) |
+| `src/kermion/sidecar.py` | Zero-network Bring-Your-Own-MCP Sidecar kernel (`open_investigation`, `resume_investigation`, `record_evidence`, `check_egress_guard`, `retract_evidence`, `get_factsheet`) |
+| `src/kermion/decay.py` & `clusters.py` | Deterministic IOC half-life decay & instant FP revocation (`CF-084`), vendor-grade `UNC` cluster lifecycle, Weighted Diamond Overlap & Living Actor Semantic Diff (`CF-087`/`CF-089`) |
+| `src/kermion/integrations/opencti_misp.py` | Bidirectional OpenCTI STIX 2.1 / GraphQL & MISP Event bridge gated by Bell-LaPadula, Pivot Hygiene, Warninglists & IOC Decay (`CF-085`) |
+| `src/kermion/detections/pr_packager.py` | 1-call Detection-as-Code PR Packager: Sigma v2 + KQL/SPL + unit tests, YARA-X goodware FP gate, 3D DeTT&CT gaps & PEAK Hunt Cards (`CF-086`) |
 | `src/kermion/mcp_registry.py` & `mcp_transport.py` | External MCP client gateway (TOFU SHA-256 manifest pinning, poisoning scanner, cross-server exfil lattice) |
 | `src/kermion/ach.py`, `hypothesis_loop.py` & `admiralty.py` | Programmatic ACH (diagnosticity, `ABSENT_I`, Linchpin flip-test), active Information-Gain Gap orchestrator & anti-circular Admiralty 6×6 |
-| `src/kermion/reporting/` | 6 CTI StyleProfiles, FactSheet compiler, micro-slot generator, 5-tier Anti-Slop/ICD 203 linter, air-gapped HTML dossier |
+| `src/kermion/reporting/` | 6 CTI StyleProfiles, FactSheet compiler, micro-slot generator, 5-tier Anti-Slop/ICD 203 linter, Dual CISO/SOC Briefs (`CF-091`), 8-encoding Bell-LaPadula NIS2/ISAC Redactor (`CF-092`), air-gapped HTML dossier |
 | `src/kermion/evidence_bundle.py` | Self-verifying ZIP evidence bundle exporter and strict in-place tamper/zip-bomb verifier |
 | `src/kermion/knowledge/` | Zero-latency offline SHA-256-verified ATT&CK, MITRE ATLAS, DeepMind FSF, and CWE knowledge pack |
 | `src/kermion/rsi.py` & `dreamer.py` | Evidence-gated RSI shadow lessons (`off\|shadow\|inject`) and tool-free Dreamer consolidation |
-| `src/kermion/ml/` & `evals/` | Cascaded Stage-1 ML + Stage-2 LLM prompt-injection detector, closed-loop mitigation compiler (`CF-075`), 120-case noisy benchmark |
-| `src/kermion/telemetry/` | DuckDB + Parquet + BigQuery ANSI SQL multi-million-row Frontier AI abuse hunting engine |
+| `src/kermion/ml/` & `evals/` | Cascaded Stage-1 ML + Stage-2 LLM prompt-injection detector, closed-loop mitigation & `0%`-FPR Enterprise AI Gateway Policy Compiler (`CF-075`/`CF-094`), Tracks A–G benchmarks |
+| `src/kermion/telemetry/` | Out-of-core DuckDB universal telemetry triage + 6 canonical security adapters (`CF-096`/`CF-097`) & multi-million-row Frontier AI abuse SQL hunter (`CF-072`) |
+| `src/kermion/tradecraft.py` & `packs/misuse_trajectory.py` | All 8 evergreen threat-class playbooks + 20-profile 180d freshness-gated MACO registry (`CF-098`/`CF-099`), Streaming Windowed Frontier AI Misuse & Sybil Detector (`CF-079`/`CF-094`) |
 | `src/kermion/packs/` | Modular Defensive Domain Packs (`counter_ai`, `ai_threat_intel` ATLAS/FSF trace forensics, `misuse_trajectory` multi-turn & cross-account sharding engine) |
 | `src/kermion/vti/poc_vetter.py` | Static Python AST trojanized CVE PoC malware vetter |
 | `go/egress-proxy/` | Zero-dependency Go 1.22 out-of-process HTTP/HTTPS `CONNECT` egress & SHA-256 recording proxy |

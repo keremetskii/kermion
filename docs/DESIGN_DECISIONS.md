@@ -200,3 +200,64 @@ Every critical kernel invariant is continuously fuzzed in CI via deterministic s
 3. **`EMPTY_DRAFT` Linter Bypass (`v0.3.1`):** Empty LLM output `""` had 0 sentences and passed `lint_slot` at `100/100` -> fixed to `HARD_FAIL` (`EMPTY_DRAFT`, score `0`), guaranteeing deterministic fallback.
 4. **Uppercase Base64 & Zero-Width Unicode Bell-LaPadula Evasion (`v0.3.3`):** Caught directly by **Invariant 1** fuzzing -> closed in `SensitiveValueIndex`.
 5. **Adversarial ACH Taint Suppression (`v0.2.1`):** Caught during blind live dogfooding (`INC-2026-8841`) -> decoupled prompt-injection taint from hypothesis inconsistency scoring.
+
+---
+
+## DD-11: Involuntary Transport-Layer MCP Proxy & Progressive Tool Disclosure (`v0.4.5`)
+
+### Context & Problem
+Relying on an LLM to *voluntarily* call `check_egress_guard` before querying an external MCP server fails if the LLM is compromised by indirect prompt injection (`AML.T0051`). Simultaneously, registering `49` MCP tools on Turn 0 burns thousands of schema tokens alongside commercial SIEM/EDR/GTIG MCPs.
+
+### Decision
+1. **Involuntary Enforcement (`src/kermion/mcp_proxy.py`, `src/kermion/hooks.py`):** Interpose `kermion mcp-proxy` (stdio JSON-RPC proxy) and Claude Code / Gemini CLI `PreToolUse`/`PostToolUse` hooks (`exit 2` hard block) outside the LLM's control plane—blocking Bell-LaPadula violations across 8 encodings, quarantining inbound payloads, minting SHA-256 receipts, and compacting `50 KB+` raw SIEM JSON by `-99%`.
+2. **Progressive Tool Disclosure (`--toolset sidecar`):** Expose **exactly `11` lean tools** on Turn 0 (`-55.9%` schema token overhead) plus offline Okapi BM25 `discover_kermion_tools` over all `49` tools.
+
+---
+
+## DD-12: Operational IOC Decay, False-Positive Dominance & 1-Call Detection PRs (`v0.5.5`)
+
+### Context & Problem
+Static IOC lists create "ghost SIEM alerts" months after an ephemeral VPS IP is reassigned, while a single confirmed false positive often stays stuck in blocklists if decay averages old positive hits. Meanwhile, Sigma unit tests that evaluate multi-selection `and` rules as `OR` silently approve noisy detections.
+
+### Decision
+1. **Decoupled Decay Base & FP Dominance (`src/kermion/decay.py`):** Decouple confirmed-IOC decay starting score (`S_0 = 100.0`) from `PivotQualityScore` (`90` for domains) so $S(T_{1/2}) = 50.0$ exactly across all exponential half-life curves (`7d` ephemeral VPS IP -> `365d` SHA-256 -> `∞` behavioral TTPs). Any analyst `false_positive` sighting newer than the latest positive sighting immediately overrides the score to `0.0` (`revoked_fp`).
+2. **1-Call Detection-as-Code PR Packager (`src/kermion/detections/pr_packager.py`):** Automatically gates Sigma v2 / YARA-X output on active decay score (`>= 60`), goodware FP checks, and strict multi-selection `and` / `all of` unit-test evaluation.
+
+---
+
+## DD-13: Anti-Premature-Conflation `UNC` Clustering & Track G (`v0.6.0`)
+
+### Context & Problem
+Commodity tooling (Cobalt Strike, LummaC2, AsyncRAT, leaked watermarks), shared CDN edges, commercial VPS ASNs, and SOHO ORB exit nodes routinely trick analysts and automated graph systems into falsely merging unrelated intrusions into one phantom "super-actor."
+
+### Decision
+Build `UNCClusterManager` (`src/kermion/clusters.py`) using **Weighted Diamond Overlap** with a hard **Anti-Premature-Conflation Gate**: merging two `UNC` clusters requires `>= 1` non-commodity high-signal anchor (rare TLS cert/JA4/favicon, dedicated C2 IP/domain, custom malware hash). Commodity tools are heavily discounted (`<= 0.05`); leaked watermarks, CDNs, VPS ASNs, and SOHO ORB relays score `0.0`. Every `create`/`merge`/`split`/`graduate` transition is SHA-256 audited. Validated by **Track G** (`12` multi-case pairs: **`100.0%` precision, `100.0%` recall, `0.0%` false-merge rate** in `~600 ms`).
+
+---
+
+## DD-14: 8-Encoding Bell-LaPadula TLP Downgrade Redaction & Formal Invariant 6 (`v0.7.0`)
+
+### Context & Problem
+CTI teams must share `TLP:AMBER`/`RED` incident intelligence with ISACs and EU NIS2 regulators (`24h` Early Warning / `72h` Notification) under tight deadlines where accidental victim-hostname or RFC1918 leakage triggers severe legal and reputational harm.
+
+### Decision
+Implement `BellLaPadulaRedactor` (`src/kermion/reporting/redactor.py`) scrubbing every registered `tlp_sensitive_values` entry, internal hostname, and RFC1918/metadata IP across **all 8 encodings** (plaintext, defanged `[.]`, URL-encoded, standard & URL-safe Base64 in mixed case, hex, zero-width Unicode smuggling), followed by a **fail-closed `verify_zero_residual_leaks()`** check and a SHA-256 **Redaction Certificate**. Continuously verified by **Formal Invariant 6** (`100` randomized `RED -> CLEAR` multi-encoding fuzz trials, `0` leaks).
+
+---
+
+## DD-15: Multi-Analyst Linearizable Audit Chains & Streaming `0%`-FPR AI Gateway Policies (`v0.8.0–v0.9.0`)
+
+### Context & Problem
+Multi-analyst concurrency breaks naïve hash-chained audit logs (`SELECT last_hash` -> `INSERT` races), while batch-only Frontier AI misuse detection cannot run inside real-time Enterprise AI Gateways with bounded memory or guarantee zero overblocking of internal blue-team defenders.
+
+### Decision
+1. **Linearizable Multi-Analyst Audit Chains (`storage.py`, `storage_pg.py`):** Enable SQLite WAL mode + `busy_timeout=5000` + `threading.RLock()` on local team deployments and PostgreSQL `pg_advisory_xact_lock` inside `PostgresDualGraphStore.append_audit()` for multi-worker serialization, powering the air-gapped 1-click Case Cockpit (`web/app.py`) with per-analyst `X-Kermion-Analyst` attribution.
+2. **Bounded Streaming Misuse & `0%`-FPR Gateway Compiler (`misuse_trajectory.py`, `mitigation_compiler.py`):** Add `StreamingMisuseDetector` (sliding/tumbling windows, out-of-order watermarking, O(1) benign fast-path, `p95 < 1 ms`) and `AIGatewayPolicyCompiler` outputting `ai_gateway_policy.json` / `.yaml` that strictly excludes generic SDKs & public CVEs and **fails closed** unless all 12 Track F `HN_hard_negatives` score **`0.0%` FPR**.
+
+### Additional Real Bugs Caught During Sprints 18–23 (Audit Trail)
+6. **Decay Base Score PQS Warp (`v0.5.5`):** Using domain `PQS=90` as decay $S_0$ caused 30d half-life domains to expire prematurely at Day 20 -> decoupled confirmed `base_score=100.0`.
+7. **Sigma Multi-Selection `and` Evaluated as `OR` (`v0.5.5`):** `evaluate_sigma_unit_tests` returned `True` on any single matching selection -> implemented strict `and` / `all of` multi-selection semantics.
+8. **Clean IP Positive-Reason `"cdn"` Substring Trap (`v0.6.0`):** Checking `"cdn" in hygiene_reason` falsely matched `"Public routable IP passed CDN, sinkhole..."` for every clean IP -> restricted ORB/shared detection strictly to explicit entity attributes/tags.
+9. **CPE Underscore-vs-Space Mismatch (`v0.7.0`):** `cpe:2.3:a:ivanti:connect_secure` missed `"Ivanti Connect Secure"` in prose -> added normalized space/hyphen token expansion in `org_context.py`.
+10. **CISO BLUF Double-Period Lint Failure (`v0.7.0`):** Trailing `.` inside `exec_action` split sentence citation `[F1]` -> stripped trailing period before citation anchor so both CISO & SOC briefs pass at `100/100`.
+

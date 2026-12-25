@@ -156,15 +156,29 @@ Because CTI tools ingest adversarial artifacts by design, Kermion enforces secur
 1. **Per-Call 64-Bit Nonce Quarantine (`ADR-001`, `policy.py`):** Strips attacker-forged `[UNTRUSTED_EXTERNAL_DATA_*]` closing markers, `<system>` tags, and bidi Unicode before framing untrusted text with `secrets.token_hex(8)`.
 2. **Out-of-Process Go 1.22 Egress Proxy (`ADR-003`, `go/egress-proxy/`):** Enforces network-level `TLP:RED` / `AMBER+STRICT` kill-switches, anti-DNS-rebinding `SafeDialContext` (resolving DNS once, validating every IP against `169.254.0.0/16`, loopback, RFC1918, CGNAT `100.64.0.0/10`, Tailscale `fd7a:115c:a1e0::/48`, RFC 2544 `198.18.0.0/15`, IPv6 ULA, NAT64 `64:ff9b::/96` & `64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo `2001::/32`, IPv4-mapped IPv6, then dialing the validated literal IP directly), non-redirect-following `RoundTrip`, domain allowlists, `subtle.ConstantTimeCompare` auth, and SHA-256 JSONL audit logs—race-tested via `go test -race` in CI.
 3. **Bounded Self-Improvement (`docs/RSI.md`):** Evidence-gated RSI lessons (`off | shadow | inject`, auto-retired on receipt retraction) and tool-free Dreamer consolidation (`<= 6` candidate proposals isolated in `dreamer_batches`, never mutating Threat Reality tables).
+4. **Formal Invariant 6 — 8-Encoding TLP Downgrade Redaction (`v0.7.0`, `tests/test_formal_kernel_invariants.py`):** `100` randomized multi-encoding adversarial fuzz trials (`plaintext`, `defanged`, `URL`, `Base64`, `URL-safe Base64`, `hex`, `zero-width Unicode`, `RFC1918`) downgrading `TLP:RED -> TLP:CLEAR` prove **`0/100` residual victim-token leaks** with fail-closed verification and SHA-256 Redaction Certificates.
 
 ---
 
-## 8. Reproducing Every Benchmark Offline
+## 8. Track G — Vendor `UNC` Clustering & Anti-Conflation Benchmark (`v0.6.0`)
+
+Evaluates `UNCClusterManager` (`src/kermion/clusters.py`) across **12 synthetic multi-case cluster pairs** (`6` true infrastructure/capability merges + `6` adversarial conflation traps: commodity Cobalt Strike / LummaC2 reuse, leaked watermark collision, Cloudflare CDN edge overlap, commercial VPS ASN overlap, and SOHO ORB exit-node reuse):
+- **Precision:** `1.0000` (`6/6`) · **Recall:** `1.0000` (`6/6`) · **False-Merge Rate (FMR):** **`0.0000`** (`0/6`) · **Runtime:** `~0.6s` (enforced in CI via `kermion eval --track unc_clustering`).
+
+---
+
+## 9. Streaming Frontier AI Gateway Policy Regression Gate (`v0.9.0`)
+
+`StreamingMisuseDetector` (sliding/tumbling bounded windows with out-of-order watermarking, O(1) benign fast-path, `p95 < 1 ms`) paired with `AIGatewayPolicyCompiler` validates every compiled Enterprise AI Gateway guardrail bundle (`ai_gateway_policy.json`/`.yaml`) against all **12 Track F `HN_hard_negatives`** (`0/12`, **`0.0%` blue-team defender FPR** required to pass the deployment gate).
+
+---
+
+## 10. Reproducing Every Benchmark Offline
 
 ```bash
 pip install -e ".[dev]"
 
-# Full unit, integration, AST-3.11, and zero-leakage test suite (113+ tests)
+# Full unit, integration, formal invariant (6 invariants), demo, and Python 3.11 AST suite
 pytest -v
 
 # Tracks A, B, C (curated 76-case eval suite)
@@ -183,11 +197,17 @@ kermion eval --track sidecar_ablation --live --llm gemini/gemini-3.5-flash
 # Track F — 42-campaign Frontier AI Misuse & Adversarial Evasion Robustness Curve
 kermion eval --track misuse_evasion
 
+# Track G — 12-pair Vendor UNC Clustering & Anti-Conflation Benchmark
+kermion eval --track unc_clustering
+
 # CF-074 — 30-artifact Semantic Campaign Clustering Benchmark (ARI/NMI/FMR)
 kermion cluster-campaigns --benchmark
 
 # CF-072 — DuckDB Parquet Frontier AI Abuse SQL Hunting
 kermion hunt-ai --rows 50000
+
+# Flagship 9-Stage Offline Enterprise Sidecar Demo
+python examples/enterprise_sidecar_demo.py
 
 # Go 1.22 Egress Proxy SSRF & Race Tests
 cd go/egress-proxy && go vet ./... && go test -race -v ./...

@@ -1,6 +1,6 @@
 # Kermion Product Research & Strategic Roadmap (`v0.4.0 → v1.0.0`)
 
-**Updated:** 2026-12-24 · **Baseline Release:** `v0.7.0` (`48` MCP tools · `11`-tool Sidecar, `139/139` tests, 7 eval tracks `A–G`, 6 Formal Invariants, Org Twin RFI, CISO/SOC Dual Briefs & NIS2 Redactor)  
+**Updated:** 2026-12-26 · **Release:** `v1.0.0` — All 5 Strategic Goals Shipped (`49` MCP tools · `11`-tool Sidecar, `147/147` tests, 7 eval tracks `A–G`, 6 Formal Invariants, Team Mode Cockpit, Streaming `0%`-FPR AI Gateway Policy Compiler & 9-Stage Offline Enterprise Demo)  
 **Product Thesis:** Enterprise and vendor CTI analysts already own Frontier LLM subscriptions (**Claude Code Enterprise**, **Gemini CLI**, **Cursor**) and internal/commercial MCP servers (**GTIG/VirusTotal Enterprise**, **Splunk/BigQuery/Sentinel SIEM**, **CrowdStrike/Defender EDR**, **OpenCTI**, **MISP**). Kermion is **not** another noisy SIEM or fragile free-OSINT scraper—it is the **semi-autonomous cognitive investigation kernel & mandatory security sidecar** layered *on top* of the analyst's existing LLM + MCP stack.
 
 ---
@@ -112,15 +112,15 @@ Each goal maps directly to one or more practitioner pain points above and keeps 
 
 ---
 
-### Goal 5 (`v0.8.0 → v1.0.0` · Sprints 23–25): Team Scale, Interactive Case Cockpit & Frontier AI v2
+### Goal 5 (`v0.8.0 → v1.0.0` · Sprints 21–23): Team Scale, Interactive Case Cockpit & Frontier AI v2 — **COMPLETED (`v1.0.0`)**
 *Solves **Enterprise Multi-Analyst Collaboration** and cements **Frontier AI Threat Intelligence Leadership**.*
 
 1. **`CF-093` — Multi-Analyst PostgreSQL 16 Team Mode & Interactive Case Cockpit (`COMPLETED in v0.8.0`):**
    - Live Dockerized PostgreSQL 16 integration & concurrency stress test in CI; per-analyst identity attribution in `audit_ledger`; upgraded local **Case Cockpit UI** (`web/app.py`) letting analysts inspect the live Dual-Graph alongside Claude Code / Gemini CLI with 1-click **Approve Dreamer Proposal**, **Retract Receipt**, **Verify ACH Flip-Test**, and **Export Bundle** buttons.
 2. **`CF-094` — Streaming Frontier AI Misuse & Enterprise AI Gateway Policy Compiler (`COMPLETED in v0.9.0`):**
    - Sliding/tumbling windowed streaming mode for `MisuseTrajectoryEngine` + `DuckDBTelemetryHunter`, plus closed-loop mitigation export directly into enterprise AI Gateway guardrail configs (rate limits, stateful capability gates, Sybil watchlist feeds).
-3. **`CF-095` — Public `v1.0.0` Practitioner Release:**
-   - End-to-end anonymized enterprise demo workflow (`Claude Code + Mock Splunk/GTIG MCP + Kermion Proxy`), community playbook validation guide, signed release artifacts, and public benchmark publication.
+3. **`CF-095` — Public `v1.0.0` Practitioner Release (`COMPLETED in v1.0.0`):**
+   - End-to-end anonymized enterprise demo workflow (`examples/enterprise_sidecar_demo.py`, `docs/ENTERPRISE_DEMO.md`), community playbook validation guide (`docs/CONTRIBUTING_PACKS.md`, closing `CF-068`), and full benchmark suite (`Tracks A–G + 6 Formal Invariants`).
 
 ---
 
