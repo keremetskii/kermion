@@ -2,6 +2,18 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.0.0] - 2026-12-24
+
+**Public `v1.0.0` Practitioner Release (`Goal 5C / CF-095 & CF-068`).** Completes all 5 strategic roadmap goals (`v0.4.5 -> v1.0.0`), unifying Bring-Your-Own-MCP involuntary security enforcement, out-of-core DuckDB telemetry triage, 8 evergreen tradecraft playbooks + 20-profile MACO registry, IOC decay, OpenCTI/MISP sync, 1-call Detection-as-Code PRs, vendor `UNC` clustering (Track G), Org Digital Twin RFI & dual CISO/SOC briefs, 8-encoding NIS2/ISAC redaction (Invariant 6), Multi-Analyst Team Mode & Interactive Case Cockpit, and Streaming `0%`-FPR Frontier AI Gateway guardrails into a single verified practitioner release (`49` MCP tools, `11` lean in `--toolset sidecar`).
+
+### Added
+- **9-Stage Offline Enterprise Sidecar Practitioner Demo (`examples/enterprise_sidecar_demo.py`, `docs/ENTERPRISE_DEMO.md`, `tests/test_enterprise_demo_and_v1_release.py`, `CF-095`):**
+  - Self-contained ~2s zero-key walkthrough exercising involuntary Base64 Bell-LaPadula proxy blocking & `98.9%` JSON bloat compaction, Zeek/Suricata EVE ingestion, IOC Decay + instant FP revocation, `UNC` overlap + Vendor-Babel (`UNC5221`), Org Digital Twin RFI (`EXPOSED`) + `100/100` dual CISO/SOC briefs, `0`-leak NIS2 24h redaction certificate, Detection-as-Code PR packaging, Streaming Sybil detection + `0.0%`-FPR AI Gateway YAML policy, and self-verifying ZIP evidence bundle verification.
+- **Community Domain Pack & Tradecraft Contribution Guide (`docs/CONTRIBUTING_PACKS.md`, `CF-068`):**
+  - Formalized schema contracts, 180-day freshness gates, blue-team `0%` FPR requirements, Python 3.11 AST checks, and SQLite ↔ PostgreSQL 16 parity gates for community-contributed playbooks, MACO profiles, adapters, and defensive domain packs.
+- **Updated Architecture & Release Documentation (`docs/DESIGN_DECISIONS.md` `DD-11..DD-15`, `docs/RESEARCH_REPORT.md`, `README.md`, `CLAUDE.md`, `GEMINI.md`, `SKILL.md`, `.claude-plugin/plugin.json`, `gemini-extension.json`):**
+  - Synchronized all version manifests to `1.0.0`, documented Track G (`100%` precision/recall, `0%` FMR) and Formal Invariant 6 (`0/100` redaction leaks), and recorded every bug caught across Sprints 18–23.
+
 ## [0.9.0] - 2026-12-24
 
 **Streaming Windowed Frontier AI Misuse Detector & Enterprise AI Gateway Policy Compiler (`Goal 5B / CF-094`).** Transitions Frontier AI cyber misuse & Sybil sharding defense from offline batch forensics to bounded-memory real-time gateway detection and closed-loop guardrail compilation with automated `0.0%` blue-team FPR regression gating.

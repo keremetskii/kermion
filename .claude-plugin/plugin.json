@@ -1,7 +1,7 @@
 {
   "name": "kermion-cti",
-  "version": "0.2.0",
-  "description": "Order out of Chaos — Zero-LLM-Key CTI & Frontier AI Defense MCP server, Pivot Hygiene, Dual-Graph, ACH, Anti-Slop Linter, 1M-row DuckDB SQL Hunter & Agent Trace Forensics.",
+  "version": "1.0.0",
+  "description": "Order out of Chaos — Zero-LLM-Key Bring-Your-Own-MCP CTI & Frontier AI Defense kernel (49 tools, 11-tool lean sidecar + BM25 discovery, involuntary Bell-LaPadula proxy/hooks, Dual-Graph, IOC decay, UNC clustering, NIS2 redactor, Detection PR packager & 0%-FPR AI Gateway Policy Compiler).",
   "author": {
     "name": "Elisei Keremetskii",
     "url": "https://github.com/keremetskii/kermion"

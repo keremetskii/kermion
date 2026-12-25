@@ -1,6 +1,6 @@
 ---
 name: kermion-cti-analyst
-description: Bring-Your-Own-MCP Sidecar cognitive investigation engine, involuntary Bell-LaPadula proxy/hooks, out-of-core DuckDB universal telemetry triage (6 canonical adapters), 8 evergreen class tradecraft playbooks + living 20-profile MACO registry, deterministic IOC decay & sightings, bidirectional OpenCTI/MISP bridge, 1-call Detection-as-Code PR packager, non-monotonic belief revision, passive CTI triage, AI abuse SQL hunting, multi-turn misuse trajectory detection, and MCP/agent trace forensics powered by Kermion MCP (42 tools, 11-tool lean sidecar + BM25 discovery, Zero-LLM-Key mode).
+description: Bring-Your-Own-MCP Sidecar cognitive investigation engine, involuntary Bell-LaPadula proxy/hooks, out-of-core DuckDB universal telemetry triage (6 canonical adapters), 8 evergreen class tradecraft playbooks + living 20-profile MACO registry, deterministic IOC decay & sightings, bidirectional OpenCTI/MISP bridge, 1-call Detection-as-Code PR packager, vendor-grade UNC clustering & Vendor-Babel, Org Digital Twin RFI + CISO/SOC dual briefs + 8-encoding NIS2/ISAC redactor, streaming Frontier AI misuse & 0%-FPR AI Gateway Policy Compiler, non-monotonic belief revision, passive CTI triage, AI abuse SQL hunting, and MCP/agent trace forensics powered by Kermion MCP (49 tools, 11-tool lean sidecar + BM25 discovery, Zero-LLM-Key mode).
 ---
 
 # Kermion CTI Analyst Workflow Skill
@@ -41,3 +41,12 @@ Use this skill whenever the user runs a CTI investigation alongside commercial/i
 1. Call `record_ioc_sighting` (`positive`, `false_positive`, `expiration`, `reconfirm`) to refresh TTLs or immediately revoke false positives without losing immutable audit history, and `evaluate_ioc_decay` to compile decay-gated SIEM watchlists.
 2. Call `sync_tip_pull` and `sync_tip_push` to import/export OpenCTI STIX 2.1 bundles and MISP Events under Bell-LaPadula, Pivot Hygiene, MISP Warninglist, and IOC Decay gates.
 3. Call `export_detection_pr_bundle` to generate a ready-to-merge Detection-as-Code PR pack (validated Sigma v2 + SPL/KQL/ES|QL + pos/neg unit tests + YARA-X goodware FP gate + 3D DeTT&CT gaps + PEAK Hunt Cards + Atomic Red Team YAML).
+
+### 7. Vendor `UNC` Clustering, Org Digital Twin RFI, CISO/SOC Dual Briefs & NIS2 Sharing
+1. Call `manage_unc_cluster`, `diff_cluster_profile`, and `translate_vendor_alias` for Weighted Diamond Overlap scoring with anti-commodity-conflation gating and living actor semantic diffs.
+2. Call `triage_rfi_against_org` and `generate_dual_audience_brief` to map executive RFIs against Org CPEs/ASNs/vendors and compile synchronized 0-IOC CISO + Technical SOC briefs.
+3. Call `export_sanitized_share_bundle` to downgrade `TLP:AMBER`/`RED` cases to `TLP:GREEN`/`CLEAR` ISAC or EU NIS2 (24h/72h) bundles with verified `0` residual leaks across 8 encodings and a SHA-256 Redaction Certificate.
+
+### 8. Streaming Frontier AI Misuse & `0%`-FPR AI Gateway Policy Compilation
+1. Call `analyze_misuse_trajectory(streaming_mode=true, window_mode="sliding"|"tumbling")` for bounded-memory windowed escalation & Sybil sharding detection with out-of-order watermarking.
+2. Call `compile_ai_gateway_policy` to emit deployable `ai_gateway_policy.json` / `.yaml` guardrails verified against Track F's 12 blue-team hard negatives (`0.0%` defender FPR required to pass).

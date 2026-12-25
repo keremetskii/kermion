@@ -11,10 +11,11 @@
 
 <p align="center">
   <a href="https://github.com/keremetskii/kermion/actions/workflows/ci.yml"><img src="https://github.com/keremetskii/kermion/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
+  <a href="https://github.com/keremetskii/kermion/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-v1.0.0-3fb950?style=flat-square" alt="Release v1.0.0" /></a>
   <img src="https://img.shields.io/badge/license-Apache--2.0-58a6ff?style=flat-square" alt="Apache-2.0 License" />
   <img src="https://img.shields.io/badge/python-3.11%2B-6366f1?style=flat-square" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/go-1.22%20egress%20proxy-00add8?style=flat-square" alt="Go 1.22 Egress Proxy" />
-  <img src="https://img.shields.io/badge/MCP-42%20tools%20(11--tool%20Sidecar)-a855f7?style=flat-square" alt="MCP v2 Sidecar Server" />
+  <img src="https://img.shields.io/badge/MCP-49%20tools%20(11--tool%20Sidecar)-a855f7?style=flat-square" alt="MCP v2 Sidecar Server" />
   <img src="https://img.shields.io/badge/default-PAP%3APASSIVE__ONLY-3fb950?style=flat-square" alt="Passive Only" />
 </p>
 
@@ -78,7 +79,7 @@ Most "AI Threat Intelligence agents" fail in real SOC and CTI workflows for four
 
 Already using **Claude Code Enterprise**, **Google Gemini CLI**, or **Cursor** alongside your organization's commercial or internal MCP servers (**GTIG/VirusTotal Enterprise, Splunk/BigQuery/Sentinel SIEM, CrowdStrike/Defender EDR, Recorded Future**)? You do **not** need any separate LLM or OSINT API keys.
 
-Run Kermion in **`--sidecar-only --toolset sidecar`** mode (**`11` lean core tools** cutting Turn-0 schema tokens by **`-55.9%`** + offline Okapi BM25 `discover_kermion_tools` over all `42` tools, zero outbound network calls) under a hard `--tlp-max` ceiling—or run **1-command onboarding** (`kermion init --client claude-code|gemini-cli|cursor`) to install **involuntary `PreToolUse`/`PostToolUse` hooks** and wrap any commercial MCP behind **`kermion mcp-proxy`** (automatically enforcing Bell-LaPadula even if the LLM is prompt-injected, minting SHA-256 receipts, and compacting `50KB+` JSON bloat by **`-99%`**):
+Run Kermion in **`--sidecar-only --toolset sidecar`** mode (**`11` lean core tools** cutting Turn-0 schema tokens by **`-55.9%`** + offline Okapi BM25 `discover_kermion_tools` over all `49` tools, zero outbound network calls) under a hard `--tlp-max` ceiling—or run **1-command onboarding** (`kermion init --client claude-code|gemini-cli|cursor`) to install **involuntary `PreToolUse`/`PostToolUse` hooks** and wrap any commercial MCP behind **`kermion mcp-proxy`** (automatically enforcing Bell-LaPadula even if the LLM is prompt-injected, minting SHA-256 receipts, and compacting `50KB+` JSON bloat by **`-99%`**):
 
 ```bash
 # 1-command onboarding (MCP config + involuntary PreToolUse/PostToolUse hooks + starter Org Twin)
@@ -108,16 +109,17 @@ kermion mcp-proxy --server-name gtig --server-tlp GREEN --db kermion_data/kermio
 *(Want Kermion to also run built-in keyless/free passive OSINT connectors when no commercial MCPs are connected? Swap `--sidecar-only` for `--live-connectors`.)*
 
 <details>
-<summary><b>All 42 Built-In MCP Tools</b> (11 lean tools in <code>--toolset sidecar</code> + BM25 <code>discover_kermion_tools</code>)</summary>
+<summary><b>All 49 Built-In MCP Tools</b> (11 lean tools in <code>--toolset sidecar</code> + BM25 <code>discover_kermion_tools</code>)</summary>
 
 | Category | MCP Tools |
 | :--- | :--- |
 | **Bring-Your-Own-MCP Sidecar, Continuity & Discovery** | `open_investigation`, `resume_investigation`, `add_handoff_note`, `record_evidence`, `check_egress_guard`, `retract_evidence`, `get_factsheet`, `discover_kermion_tools` |
 | **Universal Telemetry & 8-Class Tradecraft** | `inspect_telemetry_dump`, `query_telemetry_dump`, `ingest_telemetry_file`, `get_investigation_playbook`, `lookup_malware_family` |
 | **IOC Decay, TIP Bridge & Detection-as-Code PRs** | `record_ioc_sighting`, `evaluate_ioc_decay`, `sync_tip_pull`, `sync_tip_push`, `export_detection_pr_bundle` |
+| **Vendor `UNC` Clustering, Vendor-Babel & Org/NIS2 Deliverables** | `manage_unc_cluster`, `diff_cluster_profile`, `translate_vendor_alias`, `triage_rfi_against_org`, `generate_dual_audience_brief`, `export_sanitized_share_bundle` |
 | **Investigation & Dual-Graph** | `investigate_indicator`, `ingest_advisory_text`, `check_pivot_hygiene`, `fingerprint_infrastructure`, `list_investigations`, `search_intel_graph`, `get_entity_details`, `find_silent_overlaps`, `get_verified_receipts`, `get_receipt_detail`, `verify_audit_ledger` |
 | **Hypothesis Reasoning & Deliverables** | `propose_hypothesis_driven_step`, `evaluate_ach_matrix`, `evaluate_framework`, `lint_cti_draft`, `export_investigation_artifacts`, `export_evidence_bundle`, `dreamer_reflect` |
-| **Frontier AI Defense, ML & Triage** | `analyze_misuse_trajectory`, `hunt_ai_telemetry_parquet`, `scan_agent_trace`, `cluster_campaigns`, `triage_security_artifact` (`alias \| ssvc \| fake_poc`), `knowledge_lookup` |
+| **Frontier AI Defense, Streaming Gateway Policy & Triage** | `analyze_misuse_trajectory`, `compile_ai_gateway_policy`, `hunt_ai_telemetry_parquet`, `scan_agent_trace`, `cluster_campaigns`, `triage_security_artifact` (`alias \| ssvc \| fake_poc`), `knowledge_lookup` |
 
 </details>
 
@@ -154,7 +156,7 @@ sequenceDiagram
     Graph-->>Analyst: Linted ICD 203 Brief + Air-Gapped HTML + Self-Verifying ZIP Bundle
 ```
 
-Deep dives: [`docs/DESIGN_DECISIONS.md`](docs/DESIGN_DECISIONS.md) (10 Staff-grade design trade-offs, rejected alternatives & real bugs caught) · [`docs/PRODUCT_ROADMAP.md`](docs/PRODUCT_ROADMAP.md) (CTI practitioner pain-point research & `v0.4–v1.0` goals) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (package map, schema, trust boundaries, ADR-001–ADR-006) · [`docs/RESEARCH_REPORT.md`](docs/RESEARCH_REPORT.md) (full ablation tables & methodology) · [`docs/RSI.md`](docs/RSI.md) (3-loop bounded self-improvement contract) · [`SECURITY.md`](SECURITY.md).
+Deep dives: [`docs/DESIGN_DECISIONS.md`](docs/DESIGN_DECISIONS.md) (15 architecture design trade-offs, rejected alternatives & real bugs caught) · [`docs/ENTERPRISE_DEMO.md`](docs/ENTERPRISE_DEMO.md) (9-stage zero-key enterprise walkthrough) · [`docs/PRODUCT_ROADMAP.md`](docs/PRODUCT_ROADMAP.md) (all `v0.4–v1.0` goals shipped) · [`docs/CONTRIBUTING_PACKS.md`](docs/CONTRIBUTING_PACKS.md) (community playbook & pack RFC guide) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/RESEARCH_REPORT.md`](docs/RESEARCH_REPORT.md) · [`SECURITY.md`](SECURITY.md).
 
 ---
 
@@ -216,9 +218,14 @@ Starting purely from 2 seed IPs + 1 SHA-256 hash using passive OSINT + Pivot Hyg
 
 DuckDB columnar SQL + exported BigQuery Standard SQL playbooks hunting **Model Distillation**, **Jailbreak Fuzzing**, **AI-Accelerated Cyber-Ops**, and **Hijacked API Keys** (+ 2-hop recursive CTE sleeper-key pivots) over Parquet logs in seconds on a laptop.
 
-### 8. Formal Adversarial Property-Based Kernel Invariants (`tests/test_formal_kernel_invariants.py`)
+### 8. Track G — Vendor `UNC` Clustering & Anti-Conflation Benchmark (`kermion eval --track unc_clustering`)
 
-Continuous deterministic fuzzing (`1,000+` randomized adversarial trials in CI) verifying 5 core guarantees: (1) **Bell-LaPadula TLP lattice** across 8 encodings including multi-case Base64/Hex and zero-width Unicode smuggling, (2) **Non-Monotonic Belief Revision** tombstone consistency & corroboration preservation, (3) **SSRF & IPv6-Transition anti-bypass closure** (`0/300` NAT64/6to4/Teredo/CGNAT/metadata bypasses), (4) **Admiralty anti-circular echo immunity** & permutation invariance, and (5) **Single-bit ZIP tamper sensitivity** + 64-bit nonce quarantine escape resistance.
+12 multi-case pairs (`6` true infrastructure/capability merges + `6` adversarial commodity/CDN/VPS/ORB conflation traps) scored via Weighted Diamond Overlap + Anti-Premature-Conflation Gate:
+- **Precision:** `1.0000` (`6/6`) · **Recall:** `1.0000` (`6/6`) · **False-Merge Rate:** **`0.0000`** (`0/6`) in `~0.6s` ([`evals/unc_clustering_scorecard.md`](evals/unc_clustering_scorecard.md)).
+
+### 9. Formal Adversarial Property-Based Kernel Invariants (`tests/test_formal_kernel_invariants.py`)
+
+Continuous deterministic fuzzing (`1,100+` randomized adversarial trials in CI) verifying **6 core guarantees**: (1) **Bell-LaPadula TLP lattice** across 8 encodings including multi-case Base64/Hex and zero-width Unicode smuggling, (2) **Non-Monotonic Belief Revision** tombstone consistency & corroboration preservation, (3) **SSRF & IPv6-Transition anti-bypass closure** (`0/300` NAT64/6to4/Teredo/CGNAT/metadata bypasses), (4) **Admiralty anti-circular echo immunity** & permutation invariance, (5) **Single-bit ZIP tamper sensitivity** + 64-bit nonce quarantine escape resistance, and (6) **8-Encoding TLP Downgrade Redactor** (`0/100` residual victim-token leaks when downgrading `RED -> CLEAR` for ISAC / EU NIS2 sharing).
 
 ---
 
@@ -245,7 +252,7 @@ kermion knowledge "model distillation" --source atlas
 
 ### Universal Telemetry Triage & Class Tradecraft Playbooks
 
-Ingest arbitrarily large SIEM/EDR/NSM/sandbox dumps without blowing up LLM context windows via **out-of-core DuckDB read-only SQL** (`JSONL`/`CSV`/`TSV`/`Parquet`/`SQLite`/`.gz`) and **6 auto-detecting canonical adapters** (`sysmon_evtx_ocsf`, `zeek_suricata_eve`, `cloud_identity_audit`, `maco_sandbox_config`, `email_phishing_eml`, `tip_stix_misp`) that automatically register victim hostnames/emails under Bell-LaPadula protection, paired with **4 evergreen threat-class playbooks** and a **freshness-gated 2024–2026 MACO malware registry** (13 active families, 180-day `STALE_INTEL_WARNING`):
+Ingest arbitrarily large SIEM/EDR/NSM/sandbox dumps without blowing up LLM context windows via **out-of-core DuckDB read-only SQL** (`JSONL`/`CSV`/`TSV`/`Parquet`/`SQLite`/`.gz`) and **6 auto-detecting canonical adapters** (`sysmon_evtx_ocsf`, `zeek_suricata_eve`, `cloud_identity_audit`, `maco_sandbox_config`, `email_phishing_eml`, `tip_stix_misp`) that automatically register victim hostnames/emails under Bell-LaPadula protection, paired with **all 8 evergreen threat-class playbooks** and a **freshness-gated 2024–2026 MACO malware registry** (`20` active profiles across all 8 classes, 180-day `STALE_INTEL_WARNING`):
 
 ```bash
 # Auto-detect & ingest any Sysmon/Zeek/Suricata/CloudTrail/MACO/.eml/STIX dump into Dual-Graph
@@ -297,20 +304,21 @@ git clone https://github.com/keremetskii/kermion.git
 cd kermion
 pip install -e ".[dev]"
 
-# 1. Verify installation & offline eval suite
+# 1. Run the 9-stage zero-key offline Enterprise Sidecar Demo (~2s)
+python examples/enterprise_sidecar_demo.py
+
+# 2. Verify full test suite & offline eval tracks
 pytest -v
 kermion eval --track all
+kermion eval --track unc_clustering
 
-# 2. Run a passive CTI investigation (works with Tier-0 keyless OSINT out of the box)
+# 3. Run a passive CTI investigation (works with Tier-0 keyless OSINT out of the box)
 kermion investigate 1.1.1.1 --tlp CLEAR --max-hops 1 --live-osint
 
-# 3. Hunt synthetic Frontier AI API telemetry (50k Parquet rows via DuckDB SQL)
+# 4. Hunt synthetic Frontier AI API telemetry (50k Parquet rows via DuckDB SQL)
 kermion hunt-ai --rows 50000
 
-# 4. Audit a downloaded GitHub CVE PoC statically (Python AST trojan scanner)
-kermion vet-poc ./suspicious_poc.py
-
-# 5. Launch the local air-gapped Dual-Graph Web Console (127.0.0.1 only)
+# 5. Launch the air-gapped Interactive Case Cockpit & Team Mode Console (SQLite WAL or PostgreSQL 16)
 kermion serve --db kermion_data/kermion.db
 ```
 
@@ -322,7 +330,7 @@ We prefer brutal honesty over launch-day hype:
 
 1. **PostgreSQL Live Integration Testing:** `PostgresDualGraphStore` (`CF-006`) implements 100% public method/signature parity with SQLite (`storage_pg.py`, including `receipt_retractions` and `tlp_sensitive_values`) and ships with a 3-service `docker-compose.yml` (`Postgres 16 + Go Egress Proxy + Kermion`), verified via automated contract tests; live multi-worker PostgreSQL stress benchmarks remain planned for a future release.
 2. **Offline Stage-1 ML Recall on Subtle Social Engineering & OOD Languages:** Without Stage-2 LLM escalation, the calibrated local Stage-1 injection classifier scores `F1=0.8727` (`3.33%` FPR, `PR-AUC=0.9826`) but still misses subtle bureaucratic pretext attacks and unseen OOD languages (DE/ES/FR) (`20%` FNR). Enable the 2-stage cascade (`F1=0.9917`, `0.00%` bypass) whenever untrusted external text feeds a cloud LLM, and rely on code-level policy gates as the primary security boundary.
-3. **Single-Analyst Local Console:** `src/kermion/web/app.py` is a single-user `127.0.0.1` Flask control plane with bearer auth—not a multi-tenant SaaS portal with RBAC/SSO.
+3. **Team Mode Authentication Scope:** `src/kermion/web/app.py` supports concurrent multi-analyst Team Mode over SQLite WAL or PostgreSQL 16 (`X-Kermion-Token` + `X-Kermion-Analyst` audit attribution), designed for trusted local/VPN team deployments rather than public internet multi-tenant SSO/RBAC.
 4. **External OSINT Rate Limits:** Free/keyless OSINT connectors (crt.sh, RDAP, OTX, InternetDB) enforce upstream rate limits; use `OSINTTTLResponseCache` and `NoiseProfile("quiet")` for large batch sweeps.
 5. **Knowledge Pack Scope:** The bundled offline knowledge pack contains 52 high-frequency CTI/AI-security curated entries—not the full multi-thousand-entry raw MITRE STIX repository.
 

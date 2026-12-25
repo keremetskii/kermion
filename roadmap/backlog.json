@@ -1,6 +1,6 @@
 {
   "project": "Kermion (ARTEX for CTI)",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "updated_at": "2026-12-24",
   "epics": [
     {
@@ -740,7 +740,7 @@
       "epic": "E11",
       "title": "Open-Source Community Domain-Expert Contribution & Validation Guide (RFCs, sample datasets & eval suites so DFIR/SOC/Cloud practitioners co-author and validate packs)",
       "phase": "v1.0",
-      "status": "idea",
+      "status": "done",
       "priority": "P2",
       "data_mode": "Community",
       "module": "docs/CONTRIBUTING_PACKS.md"
@@ -1050,7 +1050,7 @@
       "epic": "E10",
       "title": "Public v1.0.0 Practitioner Release (End-to-End Enterprise Claude Code + Proxy Demo, Signed Releases & Peer-Reviewed Benchmark Suite)",
       "phase": "v1.0",
-      "status": "planned",
+      "status": "done",
       "priority": "P1",
       "data_mode": "Community",
       "module": "docs/ + examples/"
