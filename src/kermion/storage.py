@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import sqlite3
 import threading
+import time
 from typing import Any
 
 from .models import (
@@ -1416,24 +1417,46 @@ class DualGraphStore:
         payload: dict[str, Any],
         investigation_id: str | None = None,
     ) -> str:
+        """Append a hash-chained audit entry serialized via SQLite BEGIN IMMEDIATE for cross-process linearizability."""
+        payload_json = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         with self._lock:
-            last = self.conn.execute("SELECT entry_hash FROM audit_ledger ORDER BY seq DESC LIMIT 1").fetchone()
-            prev_hash = last["entry_hash"] if last else GENESIS_HASH
-            recorded_at = utcnow_iso()
-            payload_json = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            max_attempts = 12
+            for attempt in range(max_attempts):
+                started_tx = False
+                try:
+                    if not self.conn.in_transaction:
+                        self.conn.execute("BEGIN IMMEDIATE")
+                        started_tx = True
+                    last = self.conn.execute(
+                        "SELECT entry_hash FROM audit_ledger ORDER BY seq DESC LIMIT 1"
+                    ).fetchone()
+                    prev_hash = last["entry_hash"] if last else GENESIS_HASH
+                    recorded_at = utcnow_iso()
+                    preimage = f"{prev_hash}|{investigation_id or ''}|{event_type}|{actor}|{payload_json}|{recorded_at}"
+                    entry_hash = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
 
-            preimage = f"{prev_hash}|{investigation_id or ''}|{event_type}|{actor}|{payload_json}|{recorded_at}"
-            entry_hash = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
-
-            self.conn.execute(
-                """
-                INSERT INTO audit_ledger (investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at),
-            )
-            self.conn.commit()
-            return entry_hash
+                    self.conn.execute(
+                        """
+                        INSERT INTO audit_ledger (investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (investigation_id, event_type, actor, payload_json, prev_hash, entry_hash, recorded_at),
+                    )
+                    self.conn.commit()
+                    return entry_hash
+                except sqlite3.OperationalError as exc:
+                    if started_tx and self.conn.in_transaction:
+                        self.conn.rollback()
+                    msg = str(exc).lower()
+                    if ("locked" in msg or "busy" in msg) and attempt < max_attempts - 1:
+                        time.sleep(0.01 * (attempt + 1))
+                        continue
+                    raise
+                except Exception:
+                    if started_tx and self.conn.in_transaction:
+                        self.conn.rollback()
+                    raise
+            raise RuntimeError("Failed to append audit_ledger entry after retries due to SQLite lock contention.")
 
     def list_audit_entries(
         self,

@@ -33,7 +33,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ..decay import IOCDecayEngine
-from ..mcp_registry import SensitiveValueIndex, TLP_RANK
+from ..mcp_registry import SensitiveValueIndex, TLP_RANK, decode_embedded_encoded_blobs
 from ..models import EntityType, HygieneAction, TLPLevel, canonical_json_sha256
 from ..policy import is_plain_rfc1918_ipv4, unwrap_embedded_ipv4
 from ..storage import DualGraphStore
@@ -42,6 +42,9 @@ from .generator import compile_factsheet_from_store
 
 _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u00ad]")
 _IPV4_SCAN_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_DECODED_IPV4_SCAN_RE = re.compile(
+    r"(?<!\d)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\d)"
+)
 _DEFANGED_IPV4_RE = re.compile(r"\b\d{1,3}(?:\[\.\]|\(\.\))\d{1,3}(?:\[\.\]|\(\.\))\d{1,3}(?:\[\.\]|\(\.\))\d{1,3}\b")
 _INTERNAL_HOST_RE = re.compile(r"\b[A-Za-z0-9_-]{2,40}\.(?:internal|local|corp|lan|intranet)\b", re.I)
 
@@ -109,6 +112,38 @@ class BellLaPadulaRedactor:
             out, n = pat.subn(placeholder, out)
             total_redactions += n
 
+        # 2b. Decode candidate Base64/Hex blobs to catch 1- and 2-byte offset-shift smuggling
+        #     (e.g., base64("X" + sensitive_token) or base64("10.42.8.15"))
+        low_sensitive = [t.lower() for t in self.sensitive_tokens]
+        defanged_sensitive = [t.replace(".", "[.]").replace("@", "[@]") for t in low_sensitive]
+        blobs_to_redact: set[str] = set()
+        for raw_cand, _, decoded_low in decode_embedded_encoded_blobs(out):
+            if any(tok in decoded_low for tok in low_sensitive) or any(
+                dtok != tok and dtok in decoded_low for tok, dtok in zip(low_sensitive, defanged_sensitive)
+            ):
+                blobs_to_redact.add(raw_cand)
+                continue
+            for ip_m in _DECODED_IPV4_SCAN_RE.findall(decoded_low):
+                try:
+                    ip_obj = ipaddress.ip_address(ip_m)
+                except ValueError:
+                    continue
+                emb, emb_kind = unwrap_embedded_ipv4(ip_obj)
+                if (
+                    (emb is not None and emb_kind is not None)
+                    or is_plain_rfc1918_ipv4(ip_obj)
+                    or ip_obj.is_loopback
+                    or ip_obj.is_link_local
+                    or ip_m == "169.254.169.254"
+                ):
+                    blobs_to_redact.add(raw_cand)
+                    break
+        for bad_blob in sorted(blobs_to_redact, key=len, reverse=True):
+            if bad_blob in out:
+                count_b = out.count(bad_blob)
+                out = out.replace(bad_blob, "[REDACTED_ENCODED_SENSITIVE]")
+                total_redactions += count_b
+
         # 3. Scrub any remaining raw or defanged RFC1918 / loopback / link-local / metadata IPv4s
         def _scrub_ip(match: re.Match[str]) -> str:
             nonlocal total_redactions
@@ -175,6 +210,14 @@ class BellLaPadulaRedactor:
                 continue
             if is_plain_rfc1918_ipv4(ip_obj) or ip_obj.is_loopback or ip_obj.is_link_local or m == "169.254.169.254":
                 violations.append(f"RESIDUAL_INTERNAL_IP: {m}")
+        for _, enc_kind, decoded_low in decode_embedded_encoded_blobs(serialized):
+            for m in _DECODED_IPV4_SCAN_RE.findall(decoded_low):
+                try:
+                    ip_obj = ipaddress.ip_address(m)
+                except ValueError:
+                    continue
+                if is_plain_rfc1918_ipv4(ip_obj) or ip_obj.is_loopback or ip_obj.is_link_local or m == "169.254.169.254":
+                    violations.append(f"RESIDUAL_ENCODED_INTERNAL_IP ({enc_kind}): {m}")
         return len(violations) == 0, violations
 
 

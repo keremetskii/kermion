@@ -48,7 +48,17 @@ from ..storage import DualGraphStore
 _FORBIDDEN_SQL_RE = re.compile(
     r"\b(?:COPY|ATTACH|DETACH|LOAD|INSTALL|EXPORT|IMPORT|PRAGMA|CALL|SET|RESET|"
     r"DROP|DELETE|INSERT|UPDATE|REPLACE|CREATE|ALTER|TRUNCATE|MERGE|VACUUM|"
-    r"CHECKPOINT|FORCE|READ_TEXT|READ_BLOB|HTTPFS|SECRET|CREATE_SECRET)\b",
+    r"CHECKPOINT|FORCE|READ_TEXT|READ_BLOB|READ_CSV|READ_CSV_AUTO|READ_JSON|"
+    r"READ_JSON_AUTO|READ_NDJSON|READ_NDJSON_AUTO|READ_PARQUET|READ_XLSX|"
+    r"SNIFF_CSV|PARQUET_METADATA|PARQUET_SCHEMA|PARQUET_FILE_METADATA|"
+    r"PARQUET_KV_METADATA|GLOB|GETENV|CURRENT_SETTING|DUCKDB_SETTINGS|"
+    r"DUCKDB_SECRETS|DUCKDB_EXTENSIONS|DUCKDB_DATABASES|SQLITE_SCAN|"
+    r"SQLITE_ATTACH|POSTGRES_SCAN|MYSQL_SCAN|ICEBERG_SCAN|DELTA_SCAN|"
+    r"HTTPFS|SECRET|CREATE_SECRET)\b",
+    re.I,
+)
+_FILE_AS_TABLE_RE = re.compile(
+    r"\b(?:FROM|JOIN)\s+(?:'|\"[^\"]*(?:/|\\|\.\.)[^\"]*\")",
     re.I,
 )
 
@@ -107,7 +117,21 @@ def validate_readonly_sql(sql: str) -> str:
     bad = _FORBIDDEN_SQL_RE.search(cleaned)
     if bad:
         raise ValueError(f"Forbidden SQL keyword '{bad.group(0).upper()}' blocked by read-only telemetry guard.")
+    if _FILE_AS_TABLE_RE.search(cleaned):
+        raise ValueError("Direct file-path table references are blocked by read-only telemetry guard; query the bound 'telemetry' view only.")
     return cleaned
+
+
+def _sha256_file_chunked(path: Path, chunk_size: int = 65536) -> str:
+    """Compute SHA-256 digest streaming in fixed-size chunks so multi-GB dumps never exhaust RAM."""
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(chunk_size)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _shannon_entropy(s: str) -> float:
@@ -1054,9 +1078,19 @@ class UniversalTelemetryEngine:
         import duckdb
 
         container, read_expr = self._duckdb_source_expr(p)
-        con = duckdb.connect(database=":memory:")
+        con = duckdb.connect(
+            database=":memory:",
+            config={
+                "allow_community_extensions": False,
+                "autoinstall_known_extensions": False,
+                "autoload_known_extensions": False,
+            },
+        )
         try:
             con.execute(f"CREATE VIEW telemetry AS SELECT * FROM {read_expr}")
+            con.execute("SET allowed_paths = [?]", [str(p.resolve())])
+            con.execute("SET enable_external_access = false")
+            con.execute("SET lock_configuration = true")
             desc = con.execute("DESCRIBE telemetry").fetchall()
             cols = [{"name": str(r[0]), "type": str(r[1])} for r in desc]
             rcount = int(con.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0])
@@ -1129,9 +1163,19 @@ class UniversalTelemetryEngine:
         import duckdb
 
         _, read_expr = self._duckdb_source_expr(p)
-        con = duckdb.connect(database=":memory:")
+        con = duckdb.connect(
+            database=":memory:",
+            config={
+                "allow_community_extensions": False,
+                "autoinstall_known_extensions": False,
+                "autoload_known_extensions": False,
+            },
+        )
         try:
             con.execute(f"CREATE VIEW telemetry AS SELECT * FROM {read_expr}")
+            con.execute("SET allowed_paths = [?]", [str(p.resolve())])
+            con.execute("SET enable_external_access = false")
+            con.execute("SET lock_configuration = true")
             cur = con.execute(f"SELECT * FROM ({safe_sql}) AS _q LIMIT {cap + 1}")
             fetched = cur.fetchall()
             truncated = len(fetched) > cap
@@ -1157,7 +1201,7 @@ class UniversalTelemetryEngine:
         p = Path(file_path)
         if not p.exists():
             raise FileNotFoundError(f"Telemetry file not found: {p}")
-        file_sha = hashlib.sha256(p.read_bytes()).hexdigest()
+        file_sha = _sha256_file_chunked(p)
 
         raw_head = "" if p.suffix.lower() == ".parquet" else _open_text_maybe_gz(p, max_bytes=8192)
         adapter = adapter_override or detect_telemetry_adapter(p, raw_head=raw_head)

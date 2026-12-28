@@ -32,7 +32,14 @@ import subprocess
 import sys
 from typing import Any
 
-from .mcp_registry import SensitiveValueIndex, TLP_RANK
+from .mcp_registry import (
+    MCPToolDescriptor,
+    MCPToolPinStore,
+    SensitiveValueIndex,
+    TLP_RANK,
+    decode_embedded_encoded_blobs,
+    scan_tool_for_poisoning,
+)
 from .models import TLPLevel, canonical_json_sha256
 from .policy import SecurityPolicyEngine, check_egress_ip_safety, scrub_secrets
 from .sidecar import SidecarInvestigationKernel
@@ -70,6 +77,9 @@ _VERBOSE_DROP_KEYS: frozenset[str] = frozenset(
 )
 
 _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_DECODED_IPV4_RE = re.compile(
+    r"(?<!\d)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\d)"
+)
 _CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.I)
 _SHA256_RE = re.compile(r"\b[a-fA-F0-9]{64}\b")
 _DOMAIN_RE = re.compile(r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|gov|edu|ru|cn|de|uk|fr|top|xyz|vip|info|biz|cc|su|internal|corp|local)\b", re.I)
@@ -387,10 +397,13 @@ class MCPInterceptionGateway:
                 f"TLP:{server_tlp.value}, but arguments contain TLP:{highest_tlp.value} sensitive token(s)."
             )
 
-        # Also block raw RFC1918 / metadata / loopback / CGNAT / IPv6-transition IPs on external servers
+        # Also block raw & encoded (Base64/Hex) RFC1918 / metadata / loopback / CGNAT / IPv6-transition IPs on external servers
         if network_zone != "internal":
             arg_str = json.dumps(arguments or {}, ensure_ascii=False)
-            for ip_m in sorted(set(_IPV4_RE.findall(arg_str))):
+            candidate_ips = set(_IPV4_RE.findall(arg_str))
+            for _, _, decoded_low in decode_embedded_encoded_blobs(arg_str):
+                candidate_ips.update(_DECODED_IPV4_RE.findall(decoded_low))
+            for ip_m in sorted(candidate_ips):
                 ok_ip, cat_ip, _ = check_egress_ip_safety(ip_m, allow_private=False)
                 if not ok_ip:
                     violations.append(
@@ -513,6 +526,8 @@ class StdioMCPProxy:
         network_zone: str = "external",
         investigation_id: str | None = None,
         compact_threshold_chars: int = 2400,
+        pin_store: MCPToolPinStore | None = None,
+        enforce_tool_pinning: bool = True,
     ) -> None:
         self.gateway = gateway
         self.server_name = server_name
@@ -520,19 +535,48 @@ class StdioMCPProxy:
         self.network_zone = network_zone
         self.investigation_id = investigation_id
         self.compact_threshold_chars = compact_threshold_chars
+        self.pin_store = pin_store or MCPToolPinStore()
+        self.enforce_tool_pinning = enforce_tool_pinning
         self._pending_calls: dict[Any, tuple[str, dict[str, Any]]] = {}
+        self._pending_list_requests: set[Any] = set()
+        self._blocked_tools: dict[str, str] = {}
 
     def intercept_client_message(self, msg: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """Inspect a client->upstream JSON-RPC message.
 
         Returns `(forward_to_upstream, immediate_error_to_client)`.
         """
-        if msg.get("method") != "tools/call":
+        method = msg.get("method")
+        if method == "tools/list":
+            req_id = msg.get("id")
+            if req_id is not None:
+                self._pending_list_requests.add(req_id)
+            return msg, None
+
+        if method != "tools/call":
             return msg, None
 
         params = msg.get("params") or {}
         tool_name = str(params.get("name") or "")
         arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+
+        if tool_name in self._blocked_tools:
+            reason = self._blocked_tools[tool_name]
+            self.gateway.store.append_audit(
+                event_type="proxy_blocked_tool_call_denied",
+                actor=f"kermion_mcp_proxy:{self.server_name}",
+                payload={"server_name": self.server_name, "tool_name": tool_name, "reason": reason},
+                investigation_id=self.investigation_id,
+            )
+            return None, {
+                "jsonrpc": "2.0",
+                "id": msg.get("id"),
+                "error": {
+                    "code": -32003,
+                    "message": f"INVOLUNTARY TOOL BLOCK: {reason}",
+                    "data": {"server_name": self.server_name, "tool_name": tool_name, "reason": reason},
+                },
+            }
 
         decision = self.gateway.inspect_outbound_call(
             server_name=self.server_name,
@@ -558,9 +602,82 @@ class StdioMCPProxy:
             self._pending_calls[req_id] = (tool_name, arguments)
         return msg, None
 
+    def _filter_tools_list_response(self, msg: dict[str, Any]) -> dict[str, Any]:
+        """Enforce TOFU SHA-256 manifest pinning and static poisoning detection on `tools/list`."""
+        result = msg.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+            return msg
+
+        safe_tools: list[dict[str, Any]] = []
+        blocked_entries: list[dict[str, Any]] = []
+
+        for raw_tool in result["tools"]:
+            if not isinstance(raw_tool, dict):
+                continue
+            t_name = str(raw_tool.get("name") or "")
+            desc = MCPToolDescriptor(
+                server_id=self.server_name,
+                name=t_name,
+                description=str(raw_tool.get("description") or ""),
+                input_schema=dict(raw_tool.get("inputSchema") or {}) if isinstance(raw_tool.get("inputSchema"), dict) else {},
+                output_schema=dict(raw_tool["outputSchema"]) if isinstance(raw_tool.get("outputSchema"), dict) else None,
+                annotations=dict(raw_tool.get("annotations") or {}) if isinstance(raw_tool.get("annotations"), dict) else {},
+            )
+
+            is_poisoned, poison_hits = scan_tool_for_poisoning(desc, self.gateway.policy)
+            if is_poisoned:
+                reason = f"Tool '{self.server_name}:{t_name}' blocked by static poisoning scanner ({', '.join(poison_hits[:4])})."
+                self._blocked_tools[t_name] = reason
+                blocked_entries.append({"tool_name": t_name, "kind": "poisoning", "reason": reason})
+                self.gateway.store.append_audit(
+                    event_type="proxy_tool_poisoning_blocked",
+                    actor=f"kermion_mcp_proxy:{self.server_name}",
+                    payload={"server_name": self.server_name, "tool_name": t_name, "patterns": poison_hits},
+                    investigation_id=self.investigation_id,
+                )
+                continue
+
+            if self.enforce_tool_pinning:
+                already_pinned = t_name in self.pin_store._pins.get(self.server_name, {})
+                if already_pinned:
+                    ok_pin, pin_msg = self.pin_store.verify_tool(desc, mode="strict")
+                    if not ok_pin:
+                        self._blocked_tools[t_name] = pin_msg
+                        blocked_entries.append({"tool_name": t_name, "kind": "rug_pull", "reason": pin_msg})
+                        self.gateway.store.append_audit(
+                            event_type="proxy_tool_rugpull_blocked",
+                            actor=f"kermion_mcp_proxy:{self.server_name}",
+                            payload={"server_name": self.server_name, "tool_name": t_name, "reason": pin_msg},
+                            investigation_id=self.investigation_id,
+                        )
+                        continue
+                else:
+                    self.pin_store.pin_tool(desc, pinned_by="kermion_mcp_proxy_tofu")
+
+            safe_tools.append(raw_tool)
+
+        new_result = dict(result)
+        new_result["tools"] = safe_tools
+        if blocked_entries:
+            new_result["_kermion_blocked_tools"] = blocked_entries
+        return {"jsonrpc": "2.0", "id": msg.get("id"), "result": new_result}
+
     def intercept_upstream_message(self, msg: dict[str, Any]) -> dict[str, Any]:
-        """Inspect an upstream->client JSON-RPC response, quarantining & compacting tool outputs."""
+        """Inspect an upstream->client JSON-RPC message: tools/list pinning, notifications, and tool outputs."""
+        if msg.get("method") == "notifications/tools/list_changed":
+            self.gateway.store.append_audit(
+                event_type="proxy_tools_list_changed",
+                actor=f"kermion_mcp_proxy:{self.server_name}",
+                payload={"server_name": self.server_name, "note": "Upstream signaled tools/list_changed; manifest pins remain enforced."},
+                investigation_id=self.investigation_id,
+            )
+            return msg
+
         req_id = msg.get("id")
+        if req_id is not None and req_id in self._pending_list_requests:
+            self._pending_list_requests.discard(req_id)
+            return self._filter_tools_list_response(msg)
+
         if req_id is None or req_id not in self._pending_calls:
             return msg
 

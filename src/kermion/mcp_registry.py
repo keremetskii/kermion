@@ -254,6 +254,75 @@ def _mask_sensitive_token(raw: str) -> str:
     return f"{raw[:3]}***{raw[-3:]}"
 
 
+_B64_CANDIDATE_RE = re.compile(r"[A-Za-z0-9+/_-]{8,}={0,2}")
+_HEX_CANDIDATE_RE = re.compile(r"\b[0-9a-fA-F]{8,}\b")
+
+
+def decode_embedded_encoded_blobs(text: str, *, max_candidates: int = 256) -> list[tuple[str, str, str]]:
+    """Extract and decode candidate Base64 / Hex blobs to defeat 1- and 2-byte offset-shift smuggling.
+
+    Returns a list of `(raw_candidate, encoding_kind, decoded_text_lower)` tuples.
+    Decoding the full encoded payload recovers embedded sensitive tokens regardless of
+    leading prefix bytes (`base64("X" + token)` or `base64("XX" + token)`).
+    """
+    out: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    # 1. Standard & URL-safe Base64 candidates (with 0..3 char alignment offsets for unseparated prefixes)
+    b64_matches = _B64_CANDIDATE_RE.findall(text)[:max_candidates]
+    for cand in b64_matches:
+        if len(cand) > 16384:
+            continue
+        offsets = (0, 1, 2, 3) if len(cand) >= 12 else (0,)
+        for off in offsets:
+            piece = cand[off:]
+            if len(piece) < 8:
+                continue
+            padded = piece + ("=" * (-len(piece) % 4))
+            for enc_kind, decoder in (
+                ("base64_decoded", base64.b64decode),
+                ("urlsafe_base64_decoded", base64.urlsafe_b64decode),
+            ):
+                try:
+                    raw_bytes = decoder(padded.encode("ascii"))
+                except Exception:
+                    continue
+                if len(raw_bytes) < 4:
+                    continue
+                decoded = raw_bytes.decode("utf-8", errors="ignore")
+                decoded_clean = re.sub(r"[\u200b-\u200f\u2060\ufeff\u00ad]", "", decoded).lower()
+                if len(decoded_clean) >= 4:
+                    key = (cand, decoded_clean)
+                    if key not in seen:
+                        seen.add(key)
+                        out.append((cand, enc_kind, decoded_clean))
+
+    # 2. Hex candidates (even length, or +/-1 char slice if prefixed by odd hex digit)
+    hex_matches = _HEX_CANDIDATE_RE.findall(text)[:max_candidates]
+    for cand in hex_matches:
+        if len(cand) > 16384:
+            continue
+        slices = (cand,) if (len(cand) % 2 == 0) else (cand[1:], cand[:-1])
+        for sl in slices:
+            if len(sl) < 8:
+                continue
+            try:
+                raw_bytes = bytes.fromhex(sl)
+            except ValueError:
+                continue
+            if len(raw_bytes) < 4:
+                continue
+            decoded = raw_bytes.decode("utf-8", errors="ignore")
+            decoded_clean = re.sub(r"[\u200b-\u200f\u2060\ufeff\u00ad]", "", decoded).lower()
+            if len(decoded_clean) >= 4:
+                key = (cand, decoded_clean)
+                if key not in seen:
+                    seen.add(key)
+                    out.append((cand, "hex_decoded", decoded_clean))
+
+    return out
+
+
 class SensitiveValueIndex:
     """Tracks TLP classification of observables across 5 encodings to stop cross-server exfil.
 
@@ -355,6 +424,30 @@ class SensitiveValueIndex:
                             "encoding": matched_via,
                         }
                     )
+
+        # Decode candidate Base64/Hex blobs in outbound arguments to catch 1- and 2-byte offset-shift
+        # smuggling (e.g., base64("A" + secret) or base64("prefix:" + secret + ":suffix")).
+        if self._values:
+            decode_sources = [zw_stripped, unquote_plus(zw_stripped)]
+            decoded_blobs: list[tuple[str, str, str]] = []
+            for src_view in decode_sources:
+                decoded_blobs.extend(decode_embedded_encoded_blobs(src_view))
+            for orig_raw, tlp in self._values.items():
+                defanged_raw = orig_raw.replace(".", "[.]").replace("@", "[@]")
+                for _, enc_kind, decoded_low in decoded_blobs:
+                    if orig_raw in decoded_low or (defanged_raw != orig_raw and defanged_raw in decoded_low):
+                        if TLP_RANK[tlp] > TLP_RANK[highest]:
+                            highest = tlp
+                        pair_key = (orig_raw, enc_kind)
+                        if pair_key not in seen_pairs:
+                            seen_pairs.add(pair_key)
+                            findings.append(
+                                {
+                                    "masked_value": _mask_sensitive_token(orig_raw),
+                                    "tlp_level": tlp.value,
+                                    "encoding": enc_kind,
+                                }
+                            )
         return highest, findings
 
     def max_tlp_in_arguments(self, arguments: dict[str, Any]) -> TLPLevel:
