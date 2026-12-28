@@ -42,22 +42,22 @@ def test_enterprise_sidecar_demo_runs_all_9_stages_cleanly(tmp_path: Path) -> No
 
 
 def test_v1_release_manifests_docs_and_roadmap_consistency() -> None:
-    """Verify synchronized v1.0.0 version metadata, plugin manifests, and practitioner release docs."""
-    assert kermion.__version__ == "1.0.0"
-    assert SERVER_INFO["version"] == "1.0.0"
+    """Verify synchronized v1.0.1 version metadata, plugin manifests, and practitioner release docs."""
+    assert kermion.__version__ == "1.0.1"
+    assert SERVER_INFO["version"] == "1.0.1"
     assert len(TOOL_DEFINITIONS) == 49
 
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.0.0"' in pyproject
+    assert 'version = "1.0.1"' in pyproject
 
     claude_plugin = json.loads((REPO_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    assert claude_plugin["version"] == "1.0.0"
+    assert claude_plugin["version"] == "1.0.1"
 
     gemini_ext = json.loads((REPO_ROOT / "gemini-extension.json").read_text(encoding="utf-8"))
-    assert gemini_ext["version"] == "1.0.0"
+    assert gemini_ext["version"] == "1.0.1"
 
     backlog = json.loads((REPO_ROOT / "roadmap" / "backlog.json").read_text(encoding="utf-8"))
-    assert backlog["version"] == "1.0.0"
+    assert backlog["version"] == "1.0.1"
     items_by_id = {item["id"]: item for item in backlog["items"]}
     for cf_id in ("CF-068", "CF-084", "CF-085", "CF-086", "CF-087", "CF-088", "CF-089", "CF-090", "CF-091", "CF-092", "CF-093", "CF-094", "CF-095"):
         assert items_by_id[cf_id]["status"] == "done", f"{cf_id} must be marked done in backlog.json"

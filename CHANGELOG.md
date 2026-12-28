@@ -2,6 +2,24 @@
 
 All notable changes to **Kermion** are documented in this file. Commit history follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.0.1] - 2026-12-28
+
+**Final Security-Hardened Archival Release.** Closes four security and concurrency findings uncovered during the post-`v1.0.0` adversarial self-audit and documents the project's formal archival and engineering retrospective in `README.md`.
+
+### Security & Fixed
+- **DuckDB Read-Only SQL Firewall Hardening (`src/kermion/telemetry/universal_ingest.py`):**
+  - Blocked external file-read, globbing, metadata, and environment table/scalar functions (`read_csv`, `read_csv_auto`, `read_json`, `read_json_auto`, `read_ndjson`, `read_parquet`, `glob`, `getenv`, `current_setting`, `duckdb_secrets`, `duckdb_settings`, `sqlite_scan`, etc.) and direct file-path table references (`FROM '...'`) in `validate_readonly_sql()`.
+  - Enforced engine-level defense-in-depth inside `inspect_dump()` and `query_dump()` (`allow_community_extensions=False`, `autoinstall_known_extensions=False`, `autoload_known_extensions=False`, `SET allowed_paths = [target]`, `SET enable_external_access = false`, `SET lock_configuration = true`).
+  - Replaced whole-file `Path.read_bytes()` hashing with streaming 64 KiB chunked SHA-256 (`_sha256_file_chunked`).
+- **Base64 / Hex Offset-Shift Smuggling Closure (`src/kermion/mcp_registry.py`, `src/kermion/reporting/redactor.py`, `src/kermion/mcp_proxy.py`):**
+  - Added `decode_embedded_encoded_blobs()` to decode candidate Base64 (standard & URL-safe across 0..3 alignment offsets) and Hex payloads inside outbound arguments and sanitized bundles, closing 1- and 2-byte prefix-shift evasion (`base64("A" + secret)` / `base64("AB" + secret)`) for both registered TLP tokens and private/RFC1918/metadata IPs.
+- **Dynamic `tools/list` Pinning & Poisoning Guard in `StdioMCPProxy` (`src/kermion/mcp_proxy.py`):**
+  - Wired `scan_tool_for_poisoning()` and `MCPToolPinStore` TOFU full-manifest SHA-256 pinning directly into `StdioMCPProxy` `tools/list` responses, blocking poisoned or mid-session mutated (rug-pulled) tools and auditing `notifications/tools/list_changed`.
+- **Cross-Process SQLite Audit Chain Linearizability (`src/kermion/storage.py`):**
+  - Wrapped `DualGraphStore.append_audit()` in explicit `BEGIN IMMEDIATE` transactions with bounded lock-contention retries so concurrent OS processes (`kermion mcp-proxy` + `kermion serve`) cannot fork the SHA-256 `audit_ledger` chain.
+- **Regression Suite & Archival Documentation (`tests/test_v101_security_hardening.py`, `README.md`, `SECURITY.md`, `docs/DESIGN_DECISIONS.md`):**
+  - Added regression coverage for all four security fixes (including a 2-process `multiprocessing` SQLite audit-chain stress test) and published the formal archival status and architectural retrospective.
+
 ## [1.0.0] - 2026-12-24
 
 **Public `v1.0.0` Practitioner Release (`Goal 5C / CF-095 & CF-068`).** Completes all 5 strategic roadmap goals (`v0.4.5 -> v1.0.0`), unifying Bring-Your-Own-MCP involuntary security enforcement, out-of-core DuckDB telemetry triage, 8 evergreen tradecraft playbooks + 20-profile MACO registry, IOC decay, OpenCTI/MISP sync, 1-call Detection-as-Code PRs, vendor `UNC` clustering (Track G), Org Digital Twin RFI & dual CISO/SOC briefs, 8-encoding NIS2/ISAC redaction (Invariant 6), Multi-Analyst Team Mode & Interactive Case Cockpit, and Streaming `0%`-FPR Frontier AI Gateway guardrails into a single verified practitioner release (`49` MCP tools, `11` lean in `--toolset sidecar`).

@@ -10,26 +10,54 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/status-ARCHIVED%20(v1.0.1)-d29922?style=flat-square" alt="Status: Archived" />
   <a href="https://github.com/keremetskii/kermion/actions/workflows/ci.yml"><img src="https://github.com/keremetskii/kermion/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
-  <a href="https://github.com/keremetskii/kermion/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-v1.0.0-3fb950?style=flat-square" alt="Release v1.0.0" /></a>
+  <a href="https://github.com/keremetskii/kermion/releases/tag/v1.0.1"><img src="https://img.shields.io/badge/final%20release-v1.0.1-3fb950?style=flat-square" alt="Final Release v1.0.1" /></a>
   <img src="https://img.shields.io/badge/license-Apache--2.0-58a6ff?style=flat-square" alt="Apache-2.0 License" />
   <img src="https://img.shields.io/badge/python-3.11%2B-6366f1?style=flat-square" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/go-1.22%20egress%20proxy-00add8?style=flat-square" alt="Go 1.22 Egress Proxy" />
   <img src="https://img.shields.io/badge/MCP-49%20tools%20(11--tool%20Sidecar)-a855f7?style=flat-square" alt="MCP v2 Sidecar Server" />
-  <img src="https://img.shields.io/badge/default-PAP%3APASSIVE__ONLY-3fb950?style=flat-square" alt="Passive Only" />
 </p>
 
+> [!IMPORTANT]
+> **Project Status: Archived (`v1.0.1` — Final Security-Hardened Snapshot)**  
+> This repository is **archived and no longer actively maintained**. No new features, connectors, or pull requests will be accepted. Prior to archival, all critical security and concurrency findings identified during the post-`v1.0.0` adversarial self-audit were patched, covered by regression tests, verified in CI, and tagged as **`v1.0.1`**. The codebase remains public as a reference architecture and documented engineering retrospective.
+
 <p align="center">
+  <a href="#why-this-project-is-archived--architectural-retrospective">Retrospective</a> ·
   <a href="#showcase">Showcase</a> ·
   <a href="#why-kermion">Why Kermion</a> ·
   <a href="#zero-llm-key-mode-mcp">Zero-LLM-Key MCP</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#measured-benchmarks">Benchmarks</a> ·
-  <a href="#evidence-bundles--offline-knowledge">Bundles &amp; Knowledge</a> ·
-  <a href="#go-egress-proxy-sidecar">Go Proxy</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#known-limitations">Limitations</a>
 </p>
+
+---
+
+## Why This Project Is Archived & Architectural Retrospective
+
+Kermion was built end-to-end as an experimental, strictly defensive CTI & Frontier AI Defense prototype (`v0.1.0 -> v1.0.1`, 49 MCP tools, Go 1.22 egress proxy, Dual-Graph persistence, formal property-based fuzzing). Completing the full stack and subjecting it to a critical post-`v1.0.0` adversarial audit produced concrete architectural conclusions that motivate **archiving this monolithic prototype** rather than continuing to expand it:
+
+### 1. What Worked & Held Up Under Audit
+- **Hard Transport, Cryptographic & Mathematical Invariants:** Out-of-process dial-time SSRF isolation (`go/egress-proxy`), involuntary Bell-LaPadula cross-MCP egress enforcement (`mcp-proxy`), SHA-256 provenance receipts with non-monotonic retraction tombstones, exact identifier set-diff checks, and pure mathematical ACH sensitivity / leave-one-out flip-testing provide deterministic guarantees that frontier LLMs do not reliably self-enforce over long multi-turn contexts.
+- **Property-Based Invariant Fuzzing:** Seeded adversarial fuzzing (`tests/test_formal_kernel_invariants.py`, `1,100+` mutations) repeatedly caught subtle real bypasses prior to release.
+- **Pre-Archival Security Hardening (`v1.0.1`):** Our final internal audit identified and patched four concrete boundary issues before freezing the repository:
+  1. **DuckDB Read-Only SQL Firewall Hardening (`universal_ingest.py`):** Closed arbitrary local file-read / environment-inspection table functions (`read_csv`, `read_json`, `read_parquet`, `glob`, `getenv`, direct file-path table scans) and enforced engine-level `allowed_paths`, `enable_external_access = false`, and `lock_configuration = true`, alongside chunked streaming SHA-256 hashing.
+  2. **Base64 / Hex Offset-Shift Smuggling Closure (`mcp_registry.py`, `reporting/redactor.py`, `mcp_proxy.py`):** Added candidate blob decoding across alignment offsets so 1- and 2-byte prefix shifts (e.g., `base64("A" + secret)`) cannot bypass Bell-LaPadula egress checks or NIS2/ISAC TLP downgrade redaction.
+  3. **Dynamic `tools/list` Pinning & Poisoning Enforcement (`mcp_proxy.py`):** Wired static poisoning scanning, TOFU full-manifest SHA-256 pinning, mid-session rug-pull blocking, and `notifications/tools/list_changed` auditing directly into `StdioMCPProxy`.
+  4. **Cross-Process SQLite Audit Linearizability (`storage.py`):** Serialized `audit_ledger` hash-chain appends with explicit `BEGIN IMMEDIATE` transactions and retry backoff so concurrent OS processes (`kermion mcp-proxy` + `kermion serve`) cannot fork the SHA-256 chain.
+
+### 2. What We Would Do Differently (Key Lessons Learned)
+- **Narrow Scope Over Broad Platform Wrappers:** Combining an autonomous OSINT engine, a 49-tool enterprise sidecar, TIP/Playbook registries, and AI-abuse forensics into one repository created unnecessary operational surface area. Static domain registries (vendor reliability tables, fixed CDN/commodity lists, embedded playbooks) suffer continuous maintenance drift, while heuristic text-classification layers are structurally less adaptable than frontier reasoning models or calibrated ML classifiers. Deterministic code should stay tightly scoped to invariants LLMs cannot guarantee themselves.
+- **Real Production Telemetry Over Synthetic Validation:** Self-authored synthetic benchmarks and small hard-negative sets (`N=8–120`) are valuable CI regression gates, but they do not reflect production base-rate collapse (`0.01%–0.05%` attack prevalence), organic traffic burstiness, or realistic enterprise false-positive pressure. Similarly, multi-stage classifier cascades must be evaluated against adaptive adversaries and real public corpora rather than static in-distribution fixtures.
+- **Classifiers Alone Are Not a Security Boundary:** The final audit underscored that text-layer defenses remain vulnerable to adaptive evasion (Stage-1 cascade padding/OOD bottlenecks, defensive-framing wrapper bypasses, and syntactic citation laundering where a valid `[F#]` reference does not semantically entail the claim). Durable agent security requires architectural control-plane / data-plane separation and capability-based taint isolation rather than pattern filters alone.
+
+### 3. Successor Research Directions
+Rather than maintaining a sprawling all-in-one toolset, the findings from Kermion directly inform focused, standalone research efforts:
+1. **Large-Scale Metadata-Only Abuse & Model-Extraction Detection (Zero-Data-Retention Setting):** Statistical and columnar SQL (`DuckDB` / `BigQuery`) detection of distillation and Sybil farms across 10M+ real public production LLM inference traces—without inspecting prompt contents—quantifying Base Rate Fallacy trade-offs and adaptive mimicry ceilings.
+2. **Adaptive Agent Security & Control/Data-Plane Isolation:** Empirical red-teaming of multi-stage agentic guardrails across real public benchmarks and prototyping capability/taint-isolated tool-execution boundaries.
 
 ---
 
@@ -162,7 +190,7 @@ Deep dives: [`docs/DESIGN_DECISIONS.md`](docs/DESIGN_DECISIONS.md) (15 architect
 
 ## Measured Benchmarks
 
-All figures below come from reproducible evaluation harnesses in `src/kermion/evals/` and `evals/`—never hand-waved estimates.
+All figures below come from reproducible evaluation harnesses in `src/kermion/evals/` and `evals/`. *Methodological note:* aside from the live Google Gemini API ablation in Track E and the blind live OSINT run in Section 6, tracks D, F, G, the 120-case ML suite, and the 1M-row SQL hunt run on controlled synthetic benchmarks built as deterministic regression gates—see [Why This Project Is Archived & Architectural Retrospective](#why-this-project-is-archived--architectural-retrospective) for honest scope limitations.
 
 ### 1. Track E — Controlled Sidecar Ablation (`kermion eval --track sidecar_ablation`)
 

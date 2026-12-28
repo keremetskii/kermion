@@ -1,5 +1,7 @@
 # Security Policy
 
+> **Project Status: Archived (`v1.0.1`).** This repository is archived as a reference prototype and is no longer actively maintained. All critical findings from the final post-`v1.0.0` security audit were patched in `v1.0.1` prior to archival.
+
 Kermion is a **strictly defensive** Cyber Threat Intelligence framework (`Apache-2.0`, `PAP:PASSIVE_ONLY` by default). Because CTI analysts ingest hostile artifacts—malicious HTML, poisoned WHOIS records, trojanized GitHub PoCs, and untrusted third-party MCP servers—we treat **analyst-side security** as a first-class engineering invariant.
 
 ---

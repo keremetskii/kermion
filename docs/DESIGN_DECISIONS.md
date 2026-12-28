@@ -1,4 +1,4 @@
-# Kermion Design Decisions & Engineering Trade-Offs (`v0.3.3`)
+# Kermion Design Decisions & Engineering Trade-Offs (`v1.0.1` — Final Archived Snapshot)
 
 **Author:** Elisei Keremetskii · **Audience:** Security Architects, Frontier Threat Intelligence Researchers & Reviewers  
 **Companion Docs:** [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`RESEARCH_REPORT.md`](RESEARCH_REPORT.md) · [`RSI.md`](RSI.md) · [`../SECURITY.md`](../SECURITY.md)
